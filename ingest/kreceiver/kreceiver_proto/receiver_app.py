@@ -554,10 +554,7 @@ def frame_lags(packets: list[NormalizedIngressMessage], now: datetime | None = N
     return None
 
 
-def publish_normalized(
-    backend: Any,
-    normalized: NormalizedIngressMessage,
-) -> None:
+def _wire(normalized: NormalizedIngressMessage) -> tuple[bytes, dict[str, str]]:
     headers = {
         "x-device-id": normalized.device_id,
         "x-source-type": normalized.source_type,
@@ -569,13 +566,29 @@ def publish_normalized(
         headers["x-user-sub"] = normalized.user_sub
     if normalized.captured_at is not None:
         headers["x-captured-at"] = normalized.captured_at
-    backend.publish(
-        normalized.topic,
-        json.dumps(normalized.to_dict(), separators=(",", ":"), sort_keys=True).encode(
-            "utf-8"
-        ),
-        headers,
-    )
+    payload = json.dumps(normalized.to_dict(), separators=(",", ":"), sort_keys=True)
+    return payload.encode("utf-8"), headers
+
+
+def publish_normalized(
+    backend: Any,
+    normalized: NormalizedIngressMessage,
+) -> None:
+    backend.publish(normalized.topic, *_wire(normalized))
+
+
+def publish_packets(backend: Any, packets: list[NormalizedIngressMessage]) -> None:
+    """A frame's records, one request per topic: a request per record took a round
+    trip each. The last record (a frame's receipt) is sent on its own after the
+    rest, so it is never stored ahead of the data it counts.
+    """
+    by_topic: dict[str, list[tuple[bytes, dict[str, str]]]] = {}
+    for packet in packets[:-1]:
+        by_topic.setdefault(packet.topic, []).append(_wire(packet))
+    for topic, messages in by_topic.items():
+        backend.publish_many(topic, messages)
+    for packet in packets[-1:]:
+        publish_normalized(backend, packet)
 
 
 def publish_diagnostic(
@@ -675,8 +688,7 @@ def start_mqtt_receiver_background(
             user_sub = user_from_topic(msg.topic, settings.mqtt_topic)
             if user_sub is not None:
                 normalized_packets = [replace(p, user_sub=user_sub) for p in normalized_packets]
-            for normalized in normalized_packets:
-                publish_normalized(backend, normalized)
+            publish_packets(backend, normalized_packets)
             lags = frame_lags(normalized_packets)
             if lags is not None:
                 obs.upload_lag.record(lags[0])
@@ -731,8 +743,7 @@ def run_receiver(
                     flush=True,
                 )
             else:
-                for normalized in normalized_packets:
-                    publish_normalized(backend, normalized)
+                publish_packets(backend, normalized_packets)
                 _register_device(normalized_packets[0].device_id, normalized_packets[0].user_sub, settings)
                 print(
                     f"published count={len(normalized_packets)} device={normalized_packets[0].device_id} "

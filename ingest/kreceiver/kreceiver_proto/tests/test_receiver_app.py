@@ -37,6 +37,7 @@ from kreceiver_proto.receiver_app import (
     normalize_packets,
     publish_diagnostic,
     publish_normalized,
+    publish_packets,
 )
 from kreceiver_proto.telemetry_pb2 import TelemetryFrame
 
@@ -134,6 +135,28 @@ def test_publish_normalized_uses_backend_abstraction() -> None:
     assert decoded["device_id"] == "can-01"
     assert message.headers["x-source-type"] == "can"
     assert message.headers["x-message-type"] == "frame"
+
+
+def test_publish_packets_batches_per_topic_and_sends_the_last_one_after() -> None:
+    from dataclasses import replace as dc_replace
+
+    base = normalize_packet(
+        json.dumps({"source": "can-trip-feed", "source_session": "s", "device_id": "d", "message_type": "frame"}).encode(),
+        ("h", 1), ReceiverSettings())
+    packets = [dc_replace(base, topic=topic, message_type=str(i))
+               for i, topic in enumerate(["can", "imu", "can", "session", "can", "session"])]
+    calls: list[tuple[str, list[str]]] = []
+
+    class Recorder:
+        def publish(self, topic, payload, headers):
+            self.publish_many(topic, [(payload, headers)])
+
+        def publish_many(self, topic, messages):
+            calls.append((topic, [headers["x-message-type"] for _, headers in messages]))
+
+    publish_packets(Recorder(), packets)
+
+    assert calls == [("can", ["0", "2", "4"]), ("imu", ["1"]), ("session", ["3"]), ("session", ["5"])]
 
 
 def test_publish_diagnostic_routes_to_diagnostics_topic() -> None:

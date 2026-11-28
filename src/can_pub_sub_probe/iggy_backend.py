@@ -9,6 +9,8 @@ from typing import Any
 
 from apache_iggy import IggyClient, PollingStrategy, SendMessage
 
+PUBLISH_BATCH = 1000
+
 
 @dataclass(frozen=True, slots=True)
 class IggyBackendConfig:
@@ -58,14 +60,22 @@ class IggyPubSubBackend:
         self._run_client("ping")
 
     def publish(self, topic: str, payload: bytes, headers: dict[str, str]) -> None:
+        self.publish_many(topic, [(payload, headers)])
+
+    def publish_many(self, topic: str, messages: list[tuple[bytes, dict[str, str]]]) -> None:
+        """``(payload, headers)`` pairs, in order, one request per PUBLISH_BATCH of them."""
         self.ensure_topic(topic)
-        self._run_client(
-            "send_messages",
-            stream=self.config.stream,
-            topic=topic,
-            partitioning=self.config.partition_id,
-            messages=[SendMessage(_encode_message(payload, headers))],
-        )
+        for start in range(0, len(messages), PUBLISH_BATCH):
+            self._run_client(
+                "send_messages",
+                stream=self.config.stream,
+                topic=topic,
+                partitioning=self.config.partition_id,
+                messages=[
+                    SendMessage(_encode_message(payload, headers))
+                    for payload, headers in messages[start : start + PUBLISH_BATCH]
+                ],
+            )
 
     def subscribe(
         self,

@@ -27,6 +27,10 @@ class InMemoryPubSubBackend:
         queue = self._topics.setdefault(topic, deque())
         queue.append(InMemoryMessage(payload=payload, headers=dict(headers)))
 
+    def publish_many(self, topic: str, messages: list[tuple[bytes, dict[str, str]]]) -> None:
+        for payload, headers in messages:
+            self.publish(topic, payload, headers)
+
     def subscribe(self, topic: str) -> Iterator[InMemoryMessage]:
         queue = self._topics.setdefault(topic, deque())
         while queue:
