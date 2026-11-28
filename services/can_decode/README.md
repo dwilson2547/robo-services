@@ -25,11 +25,19 @@ frames get `source_type: can_unknown`, a `reason` and no `signals`.
 Reads as Iggy consumer group `can-decode` (`CAN_DECODE_GROUP`). The server
 stores the group's offset separately from the default consumer the parquet
 archive writer uses, so a restart resumes where it stopped and neither moves the
-other's position. The offset is committed every 100 messages after they are
-processed and published, and exactly on SIGTERM: a crash re-decodes at most 100
-frames (seen: 36 after `kill -9` mid-stream), never skips any. Publishing retries
-until Iggy accepts the message, because `consume_messages()` would otherwise
-commit past a frame whose callback failed.
+other's position.
+
+It reads up to 500 records, publishes each output topic's share in one request,
+then commits (`app/consume.py`). A crash decodes at most one batch again, never
+skips a frame. Publishing retries until Iggy accepts it.
+
+The group is only used to store the offset: it is asked once for its position and
+reading is by explicit offset. Don't go back to `consume_messages()` for this:
+`store_offset` hangs while it runs, and with auto-commit off it is offered the
+same messages again (both measured on apache-iggy 0.8.0, 2026-11-28).
+
+On the cluster, 60,000 recorded frames: 1,603 records/s one at a time, 9,547
+in batches, identical output. A busy bus is about 1,500-1,700 frames/s.
 
 A new group starts at the first retained message.
 

@@ -7,14 +7,12 @@ hasn't registered yet is dropped (docs/plans/2026-11-04-dbc-discovery.md).
 
 Reads as Iggy consumer group CAN_DECODE_GROUP (default "can-decode"), whose
 offset the server stores separately from the default consumer the parquet
-archive writer uses, so a restart resumes where it stopped. The offset is
-committed every COMMIT_EVERY messages *after* they are processed and published,
-and once more on shutdown: a crash re-decodes at most that many frames, never
-skips any. Where a new group starts is set explicitly with app.reset.
+archive writer uses, so a restart resumes where it stopped. Output is published
+in batches and the offset committed after it (app.consume). Where a new group
+starts is set explicitly with app.reset.
 
-consume_messages() swallows a callback's exception and commits the offset
-anyway, so the callback never raises: an unreadable record is counted and
-skipped, and a failed publish is retried until Iggy accepts it.
+An unreadable record is counted and skipped; a failed publish is retried until
+Iggy accepts it.
 """
 
 from __future__ import annotations
@@ -27,17 +25,17 @@ import logging
 import os
 import signal
 
-from apache_iggy import AutoCommit, AutoCommitAfter, IggyClient, PollingStrategy, SendMessage
+from apache_iggy import AutoCommit, IggyClient, PollingStrategy, SendMessage
 
 from can_pub_sub_probe import observability as obs
 from can_pub_sub_probe.consumer_watchdog import exit_for_restart, topic_count_reader, watch
 from can_pub_sub_probe.iggy_backend import _decode_message, _encode_message
 
+from .consume import consume
 from .dbc_resolver import PENDING, Dbc, DbcResolver, NoDbc, fetch_from_registry
 from .decode import Decoded, decode_record, discovery_record, load_dbc
 
 LOG = logging.getLogger("can-decode")
-COMMIT_EVERY = 100
 PARTITION = 0
 
 
@@ -76,7 +74,7 @@ async def join_group(client: IggyClient, settings: Settings, auto_commit):
         settings.in_topic,
         partition_id=PARTITION,
         polling_strategy=PollingStrategy.Next(),
-        batch_length=200,
+        batch_length=1,  # only used to learn the stored position
         auto_commit=auto_commit,
         poll_interval=datetime.timedelta(milliseconds=50),
     )
@@ -94,9 +92,7 @@ async def run(settings: Settings) -> None:
     client = await connect(settings)
     for topic in filter(None, (settings.in_topic, settings.out_topic, settings.unknown_topic, settings.discovery_topic)):
         await ensure_topic(client, settings.stream, topic)
-    consumer = await join_group(
-        client, settings, AutoCommit.After(AutoCommitAfter.ConsumingEveryNthMessage(COMMIT_EVERY))
-    )
+    consumer = await join_group(client, settings, AutoCommit.Disabled())  # app.consume commits
     LOG.info(
         "%s -> %s (unknown: %s, discovery: %s), default DBC %r (%d messages, %s), per-session DBCs from %s, consumer group %r",
         settings.in_topic, settings.out_topic, settings.unknown_topic or "dropped", settings.discovery_topic or "dropped",
@@ -105,26 +101,14 @@ async def run(settings: Settings) -> None:
     )
 
     counts = {"decoded": 0, "unknown": 0, "discovery": 0, "unregistered": 0, "unreadable": 0}
-    last_offset: list[int | None] = [None]
 
-    async def publish(topic: str, record: dict, headers: dict[str, str]) -> None:
+    committed: list[int | None] = [None]
+
+    def output(topic: str, record: dict, headers: dict[str, str]):
         body = json.dumps(record, separators=(",", ":"), sort_keys=True).encode("utf-8")
-        delay = 1.0
-        while True:
-            try:
-                await client.send_messages(
-                    stream=settings.stream,
-                    topic=topic,
-                    partitioning=PARTITION,
-                    messages=[SendMessage(_encode_message(body, headers))],
-                )
-                return
-            except Exception:  # keep the offset uncommitted until it is published
-                LOG.warning("publish to %s failed, retrying in %.0fs", topic, delay, exc_info=True)
-                await asyncio.sleep(delay)
-                delay = min(delay * 2, 30.0)
+        return (topic, SendMessage(_encode_message(body, headers))) if topic else None
 
-    async def on_message(message) -> None:
+    async def on_message(message):
         offset = message.offset()
         try:
             payload, headers = _decode_message(message.payload())
@@ -135,25 +119,23 @@ async def run(settings: Settings) -> None:
         except (ValueError, KeyError, TypeError):
             counts["unreadable"] += 1
             LOG.warning("unreadable record at offset %s", offset, exc_info=True)
-            last_offset[0] = offset
-            return
+            return None
+        out = None
         if dbc == PENDING:  # recorded before the session was registered: dropped
             counts["unregistered"] += 1
         elif discovery is not None:
             counts["discovery"] += 1
-            if settings.discovery_topic:
-                await publish(settings.discovery_topic, discovery, {**headers, "x-source-type": "can_discovery"})
+            out = output(settings.discovery_topic, discovery, {**headers, "x-source-type": "can_discovery"})
         elif isinstance(result, Decoded):
             counts["decoded"] += 1
-            await publish(settings.out_topic, result.record, {**headers, "x-source-type": "can_decoded"})
+            out = output(settings.out_topic, result.record, {**headers, "x-source-type": "can_decoded"})
         else:
             counts["unknown"] += 1
-            if settings.unknown_topic:
-                await publish(settings.unknown_topic, result.record, {**headers, "x-source-type": "can_unknown"})
+            out = output(settings.unknown_topic, result.record, {**headers, "x-source-type": "can_unknown"})
         lag = obs.seconds_since(record.get("received_at"))
         if lag is not None:
             obs.pipeline_lag.record(lag, {"stage": "can-decode"})
-        last_offset[0] = offset
+        return out
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -169,20 +151,18 @@ async def run(settings: Settings) -> None:
             LOG.info(
                 "decoded=%d unknown=%d discovery=%d unregistered=%d unreadable=%d offset=%s",
                 counts["decoded"], counts["unknown"], counts["discovery"], counts["unregistered"],
-                counts["unreadable"], last_offset[0],
+                counts["unreadable"], committed[0],
             )
 
     reporter = asyncio.create_task(report())
     # apache-iggy does not rejoin the group after an Iggy restart; exit so the pod restarts
     watchdog = asyncio.create_task(
-        watch(topic_count_reader(client, settings.stream, settings.in_topic), lambda: last_offset[0], exit_for_restart, stop,
+        watch(topic_count_reader(client, settings.stream, settings.in_topic), lambda: committed[0], exit_for_restart, stop,
               on_reading=lambda count, offset: obs.set_backlog("can-decode", settings.in_topic, count, offset))
     )
-    await consumer.consume_messages(on_message, stop)
-    if last_offset[0] is not None:
-        # commit exactly what was processed, rather than up to the last Nth message
-        await maybe_await(consumer.store_offset(last_offset[0], PARTITION))
-        LOG.info("stopped; committed offset %d", last_offset[0])
+    await consume(client, consumer, settings.stream, settings.in_topic, on_message, stop,
+                  lambda offset: committed.__setitem__(0, offset))
+    LOG.info("stopped; committed offset %s", committed[0])
     await reporter
     await watchdog
 
