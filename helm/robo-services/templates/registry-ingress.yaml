@@ -15,14 +15,18 @@ spec:
   ingressClassName: {{ .Values.registry.ingress.className }}
   {{- end }}
   rules:
-    - host: {{ .Values.registry.ingress.host }}
+    {{- /* also the home.arpa twin of a .local host: .local is mDNS-only (RFC 6762), so phones and Tailscale clients don't resolve it */}}
+    {{- $lanHost := .Values.registry.ingress.host }}
+    {{- range $host := (hasSuffix ".local" $lanHost | ternary (list $lanHost (printf "%s.home.arpa" (trimSuffix ".local" $lanHost))) (list $lanHost)) }}
+    - host: {{ $host }}
       http:
         paths:
           - path: /
             pathType: Prefix
             backend:
               service:
-                name: {{ .Values.registry.name }}
+                name: {{ $.Values.registry.name }}
                 port:
                   name: http
+    {{- end }}
 {{- end }}
