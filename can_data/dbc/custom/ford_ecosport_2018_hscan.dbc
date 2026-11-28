@@ -33,6 +33,15 @@ BU_: PCM ABS_ESC
 BO_ 119 BrakeSnData_3: 8 ABS_ESC
  SG_ VehOverGnd_V_Est : 7|16@0+ (0.01,0) [0|655.33] "kph" Vector__XXX
 
+BO_ 125 BrakeSnData_4: 8 ABS_ESC
+ SG_ BrkTot_Tq_Actl : 27|13@0+ (4,0) [0|32756] "Nm" Vector__XXX
+
+BO_ 342 EngineData_6: 8 PCM
+ SG_ EngClnt_Te_Actl : 7|8@0+ (1,-60) [-60|195] "degC" Vector__XXX
+
+BO_ 357 EngBrakeData: 8 PCM
+ SG_ BpedDrvAppl_D_Actl : 5|2@0+ (1,0) [0|3] "" Vector__XXX
+
 BO_ 369 EngineData_1: 8 PCM
  SG_ TrnIpcDsplyGear_D_Actl : 7|4@0+ (1,0) [0|15] "SED" Vector__XXX
 
@@ -55,12 +64,15 @@ BO_ 1045 BrakeSysFeatures: 8 ABS_ESC
 BO_ 1071 Engine_Clutch_Data: 8 PCM
  SG_ EngAout_N_Dsply : 52|13@0+ (2,0) [0|16382] "rpm" Vector__XXX
 
-CM_ "2018 Ford EcoSport (turbo 3-cylinder, 6-speed automatic), powertrain/HS-CAN. Hand-built from opendbc ford_lincoln_base_pt.dbc (message and signal names kept so each traces back to it). Only signals checked against the 4 EcoSport drives of 2026-11-24 are included; every one is checked against phone GPS speed, not copied on trust. Tags in the comments: [verified] = checked against the logs by the method named; [candidate] = plausible but not tied to the physical quantity. Anything unchecked is left out, not guessed. Scales and bit layouts are the ones checked here. The Fusion DBC's different 14-bit x0.04 WheelSpeed layout was not tested.";
+CM_ "2018 Ford EcoSport (turbo 3-cylinder, 6-speed automatic), powertrain/HS-CAN. Hand-built from opendbc ford_lincoln_base_pt.dbc (message and signal names kept so each traces back to it). Only signals checked against logged EcoSport drives are included, not copied on trust: speed, rpm and gear against the 4 drives of 2026-11-24 with phone GPS; brake, pedal and coolant against 6 drives (see each comment). Tags in the comments: [verified] = checked against the logs by the method named; [candidate] = plausible but not tied to the physical quantity. Anything unchecked is left out, not guessed. Scales and bit layouts are the ones checked here. The Fusion DBC's different 14-bit x0.04 WheelSpeed layout was not tested.";
 
 CM_ SG_ 119 VehOverGnd_V_Est "[verified] Vehicle speed over ground from the ABS module. r=0.993 vs phone GPS, fitted 0.995 km/h per unit. Alternate speed source.";
+CM_ SG_ 125 BrkTot_Tq_Actl "[verified] Total brake torque as reported by the ABS module, in Nm. r=0.94 with deceleration over 455 s of braking; median deceleration rises from 0.5 to 3.5 m/s2 across 250 Nm bins up to the 1500 Nm bin; nonzero in every braking second and 2 % of the others. Highest seen 1703 Nm. It is a torque, not a line pressure; the Nm scale is opendbc's and was not independently calibrated. No line-pressure signal has been identified on this car.";
+CM_ SG_ 342 EngClnt_Te_Actl "[verified by behaviour] Engine coolant temperature. Starts as low as 25 degC, warms smoothly (steps of 1 degC) and holds 89-92 degC on the long drives. Offset not checked against a thermometer. Byte 1 of this message, opendbc's EngOil_Te_Actl, is a constant raw 0 on this car, so oil temperature is left out.";
+CM_ SG_ 357 BpedDrvAppl_D_Actl "[verified] Brake pedal switch: 1 = released, 2 = pressed (the only values seen). Moving seconds with 2: median -0.78 m/s2 and pedal 0; with 1: median +0.03 m/s2.";
 CM_ SG_ 369 TrnIpcDsplyGear_D_Actl "[verified for 1-6 only] Gear shown on the instrument cluster. Values 1-6 are first to sixth gear. Per value, median speed rises 2.6, 18, 30, 48, 59, 71 km/h and rpm per km/h falls 152, 89, 56, 42, 29, 22. Value 1 also covers the car stopped in drive. Value 2 is brief and noisy: the owner reports this car passes through second only for a moment on the way from first to third (owner-stated, matches the short dwell: 108 s of data against 190-339 s for gears 3-6), so treat value 2 as transitional. Park, reverse and neutral were not examined, so those values are unchecked.";
 CM_ SG_ 514 Veh_V_ActlEng "[verified] Vehicle speed reported by the engine controller. r=0.993 vs phone GPS, fitted 0.995 km/h per unit. Alternate speed source.";
-CM_ SG_ 516 ApedPos_Pc_ActlArb "[candidate] Accelerator pedal position. Range 0 to 39.7 % over the drives (p99 32 %) and it moves with driving, but nothing yet ties it to the pedal itself. Use for trends, not absolute throttle, until checked against a full-throttle pull.";
+CM_ SG_ 516 ApedPos_Pc_ActlArb "[verified as the pedal; full travel not checked] Accelerator pedal position. Over the 6 drives in the phone backup of 2026-11-26 it was 0 in all 455 s with the brake switch on while moving, above 2 % in 82 % of the other moving seconds, and r=0.57 with acceleration. Highest value seen 54 %: the pedal was never floored, so 100 % is unchecked.";
 CM_ SG_ 516 EngAout_N_Actl "[verified] Engine speed, primary. Idle 950 rpm over 147 s stopped; rpm per km/h sits at 4 distinct levels (21.7, 29.0, 41.6, 56.4) as the gears change. The 16-bit EngAout3_N_Actl in the same message barely moves on this car and is left out.";
 CM_ SG_ 535 WhlRr_W_Meas "[verified] Rear right wheel speed. r=0.993 vs phone GPS; fitted 1.131 km/h per rad/s, i.e. 0.314 m rolling radius (tyre size not read from the car).";
 CM_ SG_ 535 WhlRl_W_Meas "[verified] Rear left wheel speed. r=0.993 vs phone GPS; fitted 1.133 km/h per rad/s (0.315 m rolling radius).";
@@ -69,4 +81,5 @@ CM_ SG_ 535 WhlFl_W_Meas "[verified] Front left wheel speed. r=0.993 vs phone GP
 CM_ SG_ 1045 Veh_V_ActlBrk "[verified] Vehicle speed from the brake module, in km/h. r=0.993 vs phone GPS, fitted 0.995 km/h per unit. Alternate speed source.";
 CM_ SG_ 1071 EngAout_N_Dsply "[verified] Engine speed as sent for the cluster display. Idle 950 rpm; the same 4 gear levels as EngAout_N_Actl. Alternate rpm source.";
 
+VAL_ 357 BpedDrvAppl_D_Actl 2 "Braking" 1 "Not_braking";
 VAL_ 369 TrnIpcDsplyGear_D_Actl 6 "_6th_Gear" 5 "_5th_Gear" 4 "_4th_Gear" 3 "_3rd_Gear" 2 "_2nd_Gear" 1 "_1st_Gear";
