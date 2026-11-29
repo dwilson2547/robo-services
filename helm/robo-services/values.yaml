@@ -435,7 +435,8 @@ registry:
   timescaleSecret: timescaledb-credentials
   # Phone app updates: /api/app/releases relays the app repo's GitHub releases.
   # The Secret (key: token) holds a fine-grained token with read-only Contents;
-  # expires; after replacing it, restart the registry to reload the token:
+  # updates answer 503 while it is missing or refused. After replacing it, restart the
+  # registry so it reloads:
   #   kubectl create secret generic github-releases-token -n robo-services --from-file=token=/dev/stdin --dry-run=client -o yaml | kubectl apply -f -
   #   kubectl rollout restart deployment/robo-registry -n robo-services
   releases:
