@@ -12,7 +12,8 @@ python -m app.main --vehicle <id> [--apply]      # every drive of a vehicle
 ```
 
 Status (2026-11-28): run in the cluster as a one-off Job, report-only first, then **applied** to the six
-2018 EcoSport drives of vehicle 5 (speed against GPS afterwards r 0.91-0.999). Nothing deploys or triggers it.
+2018 EcoSport drives of vehicle 5 (speed against GPS afterwards r 0.91-0.999). Applied 2026-11-29 to the two drives of vehicle 8 (the second 2018 EcoSport entry; speed against GPS r 0.997 and
+0.999). Nothing deploys or triggers it.
 
 ## What it reads and writes
 
