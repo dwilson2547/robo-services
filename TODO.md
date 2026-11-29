@@ -30,7 +30,7 @@ Backlog imported from the retired todo store, 2026-07-06.
 
 ## Re-running drives (2026-11-27)
 
-- [x] **Apply a re-run** (2026-11-28): vehicle 5's six EcoSport drives. The other EcoSport (vehicle 8) has no DBC assigned yet.
+- [x] **Apply a re-run** (2026-11-28): vehicle 5's six EcoSport drives. Vehicle 8 (the other EcoSport entry) got the DBC later; its two drives were applied 2026-11-29.
 - [x] **Live decode fell behind a full-rate bus** (drive 1795882304055, 2026-11-28: backlog to 56,407, rows up to 68 s late). can-decode published one record per Iggy round trip; image `20261128-v1` publishes batches (1,603 -> 9,547 records/s on the cluster). Not yet seen on a live drive.
 - [x] **kreceiver published one record per Iggy round trip.** Image `20261128-batch-v1` sends one request per topic per frame, the receipt last (`publish_packets`); on a local Iggy, full-rate frames went 1.8 -> 9.6 frames/s with identical records. Phone catch-up speed against the cluster not measured, so the app's replay limit stays as it is.
 - [ ] **Re-run a vehicle's drives automatically when its DBC is assigned or changed** (owner: yes, after the command is proven). Needs the DBC hash stored where drive-summary cannot overwrite it, to find stale drives.
