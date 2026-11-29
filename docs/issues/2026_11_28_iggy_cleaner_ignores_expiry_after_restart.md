@@ -19,6 +19,10 @@ The cleaner was reverted before its next run; `decoded.can` (22 segments) and `r
   archive earlier the same day, and no drive was recorded in between.
 - `discovery.can`: those records are not archived. They derive from raw CAN, and what
   can-discovery had stored in the registry database is unaffected. `backfill` now reaches less far.
+- Checked 2026-11-29: every session of a vehicle without a DBC that recorded CAN has its discovery
+  result stored. The one without a result (vehicle 6) recorded only GPS and IMU.
+- The Parquet archive is now the only copy of the older raw CAN in the pipeline, and its bucket
+  (`race-logger`) is in neither the local nor the offsite bucket backup list.
 
 ## Cause
 
