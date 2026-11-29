@@ -3,7 +3,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from app.api import analytics, app_api, dbcs, devices, sessions, tracks, users
+from app.api import analytics, app_api, dbcs, devices, releases, sessions, tracks, users
 from app.config import settings
 
 app = FastAPI(title="robo-registry", version="0.1.0")
@@ -14,6 +14,7 @@ app.include_router(tracks.router, prefix=settings.api_prefix)
 app.include_router(analytics.router, prefix=settings.api_prefix)
 app.include_router(sessions.router, prefix=settings.api_prefix)
 app.include_router(app_api.router, prefix=settings.api_prefix)
+app.include_router(releases.router, prefix=settings.api_prefix)
 app.include_router(dbcs.router, prefix=settings.api_prefix)
 
 

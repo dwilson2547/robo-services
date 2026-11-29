@@ -50,6 +50,16 @@ spec:
                   key: POSTGRES_PASSWORD
             - name: TIMESCALE_DATABASE_URL
               value: "postgresql://$(TIMESCALE_DB_USER):$(TIMESCALE_DB_PASSWORD)@{{ .Values.registry.timescaleHost }}:5432/{{ .Values.registry.timescaleDb }}"
+            {{- with .Values.registry.releases }}
+            - name: APP_RELEASE_REPO
+              value: {{ .appRepo | quote }}
+            - name: GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .secret }}
+                  key: token
+                  optional: true
+            {{- end }}
           livenessProbe:
             httpGet:
               path: /health
