@@ -46,6 +46,8 @@ Backlog imported from the retired todo store, 2026-07-06.
 - [ ] **Show loss in the app.** Sequence numbers on dongle lines and a plain "receiving N % of data" warning. The dongle's 250 IMU lines per 5 s counts what it queued, not what arrived.
 - [ ] **Need less from the link** (after the measurements): packed binary instead of text lines (saving not measured), buffer and send late instead of dropping.
 
+- [ ] **CANStream diagnostic phone-home (backlog, 2026-11-29).** Phones the owner cannot get hands on should report enough to say why they have trouble or drop data, as with the item above. Wanted: no intrusive device details. Starting list, not designed: per-drive counters the app already shows on Diagnostics (frames logged, acked and not sent; IMU gaps; BLE MTU and PHY; cut-off and unparsed lines; the dongle's 5 s stats; last error), plus app, firmware and Android version and phone model. Counters need to separate loss between dongle and phone from loss between phone and cluster, and the report must still arrive after a bad connection.
+
 ## Kart logger: GPS/IMU-only vehicles as first class (2026-11-06)
 
 A battery-powered unit on a kart: GPS + IMU, no CAN; spark-plug RPM is a stretch goal. Same pipeline, not a separate one: track-position (`s`), lap-flink-job and speed-derivation are already GPS/IMU-only, and can-decode/discovery ignore a session with no CAN. Gaps:
