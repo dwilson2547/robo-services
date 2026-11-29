@@ -420,7 +420,7 @@ registry:
   image:
     repository: dwilson2547/robo-services-registry
     pullPolicy: IfNotPresent
-    tag: 20261104-delete-v1
+    tag: 20261129-app-updates-v1
   # Name of a k8s Secret in the robo-services namespace with keys DB_USER and DB_PASSWORD.
   # Create manually:
   #   kubectl create secret generic registry-credentials \
@@ -433,6 +433,13 @@ registry:
   timescaleHost: timescaledb.timescaledb.svc.cluster.local
   timescaleDb: postgres
   timescaleSecret: timescaledb-credentials
+  # Phone app updates: /api/app/releases relays the app repo's GitHub releases.
+  # The Secret (key: token) holds a fine-grained token with read-only Contents; it
+  # expires, and updates answer 503 until it is replaced:
+  #   kubectl create secret generic github-releases-token -n robo-services --from-file=token=/dev/stdin
+  releases:
+    appRepo: dwilson2547/canstream
+    secret: github-releases-token
   resources: {}
   ingress:
     enabled: true

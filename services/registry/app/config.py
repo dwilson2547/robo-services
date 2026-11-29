@@ -16,6 +16,11 @@ class Settings(BaseSettings):
     authentik_audience: str = "phone-gateway"
     jwks_cache_seconds: int = 3600
 
+    # App updates relayed from GitHub releases (app/services/releases.py); the token is
+    # fine-grained, read-only Contents. Empty disables.
+    github_token: str = ""
+    app_release_repo: str = "dwilson2547/canstream"
+
     class Config:
         env_file = ".env"
 
