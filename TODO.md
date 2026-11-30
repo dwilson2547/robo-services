@@ -49,8 +49,14 @@ Backlog imported from the retired todo store, 2026-07-06.
   - Shrink the dongle's GPS and IMU lines (a smaller format was worked out earlier; ⚠ where it was recorded not found).
   - When the phone can't keep up and the vehicle has a DBC, filter the dongle to the DBC's ids (detected from the diag/STAT ratio, live).
   - microSD on the dongle to hold what the link can't carry: last resort.
-  - STAT seq + trustworthy notify_fail/carry: firmware 1.9.0 (can-dongle-firmware#2) and CANStream 0.4.1 (canstream#5), PRs open 2026-11-29, built but not flashed. Next: bench-flash 1.9.0, then stage it into the app.
+  - STAT seq + trustworthy notify_fail/carry: DONE 2026-11-30. Firmware 1.9.0 (can-dongle-firmware#2) and CANStream 0.4.1 (canstream#5) merged; CANStream 0.4.2 (canstream#6) bundles it. The release image was bench-flashed and every window matched over BLE. Not yet run on a CAN bus, and "Update dongle" over BLE not yet exercised with this file.
   - Firmware review findings still open for a second release: failed reinit leaves CAN dead (no retry), DLC>8 / RTR frames in appendFrame, frozen IMU values after a reset, quick reconnect can keep ack mode; repeat count/timestamps use drain time (nit).
+
+- [ ] **CANStream: dongle firmware picker + app/firmware compatibility** (raised 2026-11-30; do before the compact IMU/GPS line format, the first breaking change).
+  - Picker in Settings → Dongle: choose a firmware version to install (newer, or roll back), not only the one bundled. Open: where the images come from (can-dongle-firmware GitHub releases, which have `ota.bin` + SHA256SUMS, vs several bundled in the APK), and checksum checks before sending.
+  - Compatibility: firmware major = BLE line format (additive changes stay 1.x; compact IMU/GPS = 2.0.0). The app declares the majors it reads; the picker hides or flags versions outside them. A dongle older than supported blocks Start, with "update dongle" on the Drive screen, not only in Settings. A dongle newer than the app says "update the app". Unknown version: warn, don't block. A docs table + CI check: the bundled firmware's major is within the supported range.
+  - Frozen contract: the OTA service + version characteristic behave the same in every major, so any app can update or roll back any dongle. App test against a 1.x dongle's OTA steps.
+  - Where cheap, one app release reads both line formats so nobody is blocked mid-trip.
 
 - [ ] **CANStream diagnostic phone-home** (CANStream 0.4.0, PR dwilson2547/canstream#4, 2026-11-29; not yet merged or run on a drive). `session_end.diag` in `sessions.end_event`: dongle STAT totals (CAN frames, IMU lines, notifications and bytes sent, notify fails) next to what the phone received in the same windows, plus bad/truncated lines, IMU gaps, reconnects, MTU/PHY, frames acked/not sent, last error, firmware, Android version. Next: install on the relative's phone (an older Moto G, owner's recollection) and read its next drive's `diag`.
 
