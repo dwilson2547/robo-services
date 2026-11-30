@@ -45,8 +45,12 @@ Backlog imported from the retired todo store, 2026-07-06.
 - [ ] **The same symptom on the owner's hardware:** the first Impala drive of 2026-11-27 had about half the signal rate for 11 minutes, then recovered. A later drive with no CAN filter held about 1,440 frames/s.
 - [ ] **Show loss in the app.** Sequence numbers on dongle lines and a plain "receiving N % of data" warning. The dongle's 250 IMU lines per 5 s counts what it queued, not what arrived.
 - [ ] **Need less from the link** (after the measurements): packed binary instead of text lines (saving not measured), buffer and send late instead of dropping.
+- [ ] **Options once the `diag` numbers are in (owner, 2026-11-29; decide from the results, not before):**
+  - Shrink the dongle's GPS and IMU lines (a smaller format was worked out earlier; ⚠ where it was recorded not found).
+  - When the phone can't keep up and the vehicle has a DBC, filter the dongle to the DBC's ids (detected from the diag/STAT ratio, live).
+  - microSD on the dongle to hold what the link can't carry: last resort.
 
-- [ ] **CANStream diagnostic phone-home (backlog, 2026-11-29).** Phones the owner cannot get hands on should report enough to say why they have trouble or drop data, as with the item above. Wanted: no intrusive device details. Starting list, not designed: per-drive counters the app already shows on Diagnostics (frames logged, acked and not sent; IMU gaps; BLE MTU and PHY; cut-off and unparsed lines; the dongle's 5 s stats; last error), plus app, firmware and Android version and phone model. Counters need to separate loss between dongle and phone from loss between phone and cluster, and the report must still arrive after a bad connection.
+- [ ] **CANStream diagnostic phone-home** (CANStream 0.4.0, PR dwilson2547/canstream#4, 2026-11-29; not yet merged or run on a drive). `session_end.diag` in `sessions.end_event`: dongle STAT totals (CAN frames, IMU lines, notifications and bytes sent, notify fails) next to what the phone received in the same windows, plus bad/truncated lines, IMU gaps, reconnects, MTU/PHY, frames acked/not sent, last error, firmware, Android version. Next: install on the relative's phone (an older Moto G, owner's recollection) and read its next drive's `diag`.
 
 ## Kart logger: GPS/IMU-only vehicles as first class (2026-11-06)
 
