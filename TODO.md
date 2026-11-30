@@ -49,7 +49,8 @@ Backlog imported from the retired todo store, 2026-07-06.
   - Shrink the dongle's GPS and IMU lines (a smaller format was worked out earlier; ⚠ where it was recorded not found).
   - When the phone can't keep up and the vehicle has a DBC, filter the dongle to the DBC's ids (detected from the diag/STAT ratio, live).
   - microSD on the dongle to hold what the link can't carry: last resort.
-  - Firmware: a sequence number (or uptime) in the STAT line, so the app matches windows on it instead of phone arrival time; until then a STAT delivered seconds late can still mis-pair a window (`diag` catches it only when received exceeds sent).
+  - STAT seq + trustworthy notify_fail/carry: firmware 1.9.0 (can-dongle-firmware#2) and CANStream 0.4.1 (canstream#5), PRs open 2026-11-29, built but not flashed. Next: bench-flash 1.9.0, then stage it into the app.
+  - Firmware review findings still open for a second release: failed reinit leaves CAN dead (no retry), DLC>8 / RTR frames in appendFrame, frozen IMU values after a reset, quick reconnect can keep ack mode; repeat count/timestamps use drain time (nit).
 
 - [ ] **CANStream diagnostic phone-home** (CANStream 0.4.0, PR dwilson2547/canstream#4, 2026-11-29; not yet merged or run on a drive). `session_end.diag` in `sessions.end_event`: dongle STAT totals (CAN frames, IMU lines, notifications and bytes sent, notify fails) next to what the phone received in the same windows, plus bad/truncated lines, IMU gaps, reconnects, MTU/PHY, frames acked/not sent, last error, firmware, Android version. Next: install on the relative's phone (an older Moto G, owner's recollection) and read its next drive's `diag`.
 
