@@ -53,6 +53,10 @@ spec:
             {{- with .Values.registry.releases }}
             - name: APP_RELEASE_REPO
               value: {{ .appRepo | quote }}
+            {{- with .firmwareRepo }}
+            - name: FIRMWARE_RELEASE_REPO
+              value: {{ . | quote }}
+            {{- end }}
             - name: GITHUB_TOKEN
               valueFrom:
                 secretKeyRef:
