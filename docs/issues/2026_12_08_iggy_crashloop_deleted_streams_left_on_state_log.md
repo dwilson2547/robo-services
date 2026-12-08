@@ -69,6 +69,8 @@ the state log. The next restart then replays the stream, finds directories missi
   - run Iggy with a single shard for the delete, so shard 0 owns every partition;
   - upgrade past 0.8.0 (details below);
   - stop Iggy and fix the state log offline. It's a binary format, so this is a last resort.
+- Partitions `streams/1/topics/1/partitions/0` and `streams/2/topics/0/partitions/0` lost their segment files in the
+  failed delete. Iggy recreated them empty at startup, and these streams held no messages.
 
 ### Newer releases (read from source, 2026-12-08)
 
@@ -94,8 +96,21 @@ Setup: `apache/iggy:0.9.0` in a Job on k8s-worker1, 4 shards, a fresh `nfs-datas
   succeed, but every send hangs about 30 s and fails until Iggy restarts.
 - **Recreate after a restart:** works on top of the leftover empty directories and survives another restart.
 - Rule on 0.9.0 over NFS: after deleting a stream or topic, restart Iggy before creating new ones.
-- Not tested: a local disk (Linux allows removing open files there, so this is expected to be NFS-only),
-  0.10.0, and consumer groups.
+- **Same test on the node's local SSD** (`emptyDir` on k8s-worker1): all 12 partition directories removed within
+  10 s, no errors, a stream recreated in the same run took writes, and the restart was clean. The problems above
+  are NFS-only.
+- Not tested: 0.10.0, consumer groups.
+
+### Local SSD instead of NFS (measured 2026-12-08)
+
+- Each node has one SATA SSD (daniel-ainode1: NVMe) as its root disk, about 500 GB. Free: k8s-main 378 GB,
+  k8s-worker1 397 GB, k8s-worker2 370 GB (node-exporter). Local storage shares that disk with the OS and containerd.
+- Stream 0 growth, from segment file mtimes: about 81 GB written in November and 18.5 GB over 2026-12-01..08,
+  so roughly 2.3-2.7 GB a day. With nothing deleted, that fills a worker's free space in about 4-5 months, so
+  local storage needs retention.
+- Local storage pins Iggy to one node, and a lost disk loses Iggy's copy. ⚠ unverified: how much of it the
+  archive writer already holds (which topics it uploads) was not checked. The `race-logger` bucket itself is not
+  backed up yet (TODO "Back up the telemetry archive").
 
 Upgrade gotchas found on the way:
 
@@ -110,8 +125,6 @@ Upgrade gotchas found on the way:
 - Per the release posts, neither release can read 0.8.x data, and 0.10.0 can't read 0.9.x data: "until 1.0.0, an
   upgrade means starting from a fresh data directory". Clients and the server must be upgraded together (0.10.0
   refuses 0.9.x clients at login). Stream 0's history would not carry over.
-- Partitions `streams/1/topics/1/partitions/0` and `streams/2/topics/0/partitions/0` lost their segment files in the
-  failed delete. Iggy recreated them empty at startup, and these streams held no messages.
 
 ## What to check after any Iggy restart
 
