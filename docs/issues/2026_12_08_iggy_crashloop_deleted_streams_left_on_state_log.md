@@ -78,10 +78,35 @@ the state log. The next restart then replays the stream, finds directories missi
   can no longer leave the stream in the log with its files gone, which is what crash-looped 0.8.0.
   0.10.0 also waits for the partition's in-flight writes to finish before removing anything.
   Read at tags `server-0.9.0` (71f29618) and `server-0.10.0` (91e02063).
-- ⚠ unverified: on NFS the removal may still fail. Neither release handles `.nfs` files, and the partition's open
-  files are only dropped after the removal succeeds, so it may retry until the next restart and leave an empty
-  directory behind. That would be leftover files, not a crash. Settle it by creating and deleting a throwaway
-  stream on a test instance that uses the NFS volume.
+- Neither release handles `.nfs` files, and the partition's open files are only dropped after the removal succeeds.
+
+### 0.9.0 on NFS, tested 2026-12-08
+
+Setup: `apache/iggy:0.9.0` in a Job on k8s-worker1, 4 shards, a fresh `nfs-dataset` ephemeral volume
+(manifests not kept; the Jobs self-deleted with their volumes). Results:
+
+- **Delete:** the stream and topic deletes return OK and are gone from `stream list` at once. Removing the files
+  fails with `Resource busy (os error 16)` on the `.nfs*` files (2 per partition) and retries every ≤60 s. After
+  10 tries (about 5 min) it logs "partition reconciliation keeps failing ... operator intervention needed".
+- **Restart:** clean. The deleted stream and topic stay gone. The kept stream comes back with its messages. Only
+  empty partition directories are left, and they are never cleaned up. 0.8.0's crash-loop does not happen.
+- **Recreate before a restart:** breaks. A new stream gets the deleted one's ID (0); stream and topic create
+  succeed, but every send hangs about 30 s and fails until Iggy restarts.
+- **Recreate after a restart:** works on top of the leftover empty directories and survives another restart.
+- Rule on 0.9.0 over NFS: after deleting a stream or topic, restart Iggy before creating new ones.
+- Not tested: a local disk (Linux allows removing open files there, so this is expected to be NFS-only),
+  0.10.0, and consumer groups.
+
+Upgrade gotchas found on the way:
+
+- 0.9.0 refuses to boot on any unknown `IGGY_*` env var, including the ones Kubernetes injects for the `iggy`
+  Service (`IGGY_SERVICE_HOST`, `IGGY_PORT_8090_TCP`, ...). Set `enableServiceLinks: false` on the pod.
+- `IGGY_SHARDING_CPU_ALLOCATION` and `IGGY_SHARDING_PIN_CORES` are accepted names.
+- The message cleaner is on by default in 0.9.0 (`[data_maintenance.messages] cleaner_enabled = true`). It removes
+  old segments of topics with a finite `message_expiry` or `max_topic_size`; 0.8.0 had it off.
+- Without `encoding_secret`/`decoding_secret` the server generates a JWT secret at boot, so HTTP tokens stop
+  working after every restart.
+- The built-in defaults bind TCP, HTTP, QUIC and WebSocket to 127.0.0.1.
 - Per the release posts, neither release can read 0.8.x data, and 0.10.0 can't read 0.9.x data: "until 1.0.0, an
   upgrade means starting from a fresh data directory". Clients and the server must be upgraded together (0.10.0
   refuses 0.9.x clients at login). Stream 0's history would not carry over.
