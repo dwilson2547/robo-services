@@ -1,0 +1,78 @@
+# Iggy 0.8.0 on NFS: a failed stream delete is dropped from the state log, and the next restart crash-loops (2026-12-08)
+
+**Do not delete streams or topics on this Iggy (`pub-sub/iggy`, `apache/iggy:0.8.0`, data on the `nfs-dataset`
+volume) until this is solved.** A delete that fails halfway removes the stream from memory but never writes it to
+the state log. The next restart then replays the stream, finds directories missing, and stops.
+
+## What happened
+
+1. 2026-11-28 20:47: the decode benchmark created streams `bench-decode-old` (id 1), `bench-decode-old2` and
+   `bench-decode-new` (id 2) on the cluster Iggy. Each had 3 topics with 1 partition.
+2. 20:48:12: this is the last write to `/local_data/state/log`. At 20:57 stream 1's `topics/` directory changed
+   (most likely when its `topics/0` was removed), and the state log did not change.
+3. Iggy kept running from 2026-11-28 20:17 until 2026-12-08 06:55. At 06:55 the k8s-main microk8s restart killed
+   it (cluster-config `docs/issues/2026_12_08_core22_refresh_restarted_microk8s_on_k8s_main.md`).
+4. Every start after that, for about 7.5 hours and 91 restarts, failed the same way:
+   ```
+   ERROR shard-0 server::shard: Failed to load segments for stream: 1, topic: 0, partition: 0: Cannot read partitions directories.
+   ERROR main iggy_server: Shard 1 panicked: metadata not initialized - writer must publish before reads
+   ```
+   The state log still lists stream 1, topic 0, but `streams/1/topics/0/` was gone.
+5. While Iggy was down, nothing could publish to it, all four Flink jobs kept restarting, and `ArchiveWriterSilent`
+   fired.
+
+## Cause (read at the image's commit `f4222f09`)
+
+- **Startup:** `core/server/src/bootstrap.rs` `collect_log_files` lists every partition directory the metadata
+  names. If a directory is missing, it fails with `CannotReadPartitions`, and that is fatal. An empty directory is
+  fine: the shard creates an initial segment in it.
+- **Delete:** `core/server/src/shard/execution.rs` `execute_delete_stream` does these steps in order:
+  1. removes the stream from the in-memory metadata;
+  2. `shard.delete_stream(stream).await?` deletes the files;
+  3. `state.apply(DeleteStream)`, which writes the state log.
+
+  If step 2 fails, step 3 never runs. The stream is then gone from memory but still in the state log.
+- **Why step 2 fails here:** seen on 2026-12-08 at 14:27:33, when both bench streams were deleted with the CLI.
+  - Stream 1, topic 0 belongs to shard 0, which ran the delete. Its files were deleted cleanly.
+  - The next partitions belong to shard 1. Their directories kept `.nfs…` files, the files NFS leaves when a file
+    that is still open gets deleted. Removing the directory then failed with "Failed to delete partition
+    directory".
+  - The error text names stream 0, topic 0, partition 0, but that's wrong: stream 0 was untouched, and the info
+    lines just before it name stream 1.
+  - ⚠ unverified: the rule "only partitions on other shards fail" comes from this single delete. It has not been
+    tested on a local disk or with a single shard.
+
+## Repair (2026-12-08)
+
+1. Checked first that the message cleaner is off. The running config shows `cleaner_enabled: false`, so a restart
+   could not trim telemetry (see `2026_11_28_iggy_cleaner_ignores_expiry_after_restart.md`).
+2. Created the missing empty `streams/1/topics/0/partitions/0/`, owned `nobody:root`, mode 777 like its neighbours,
+   with a one-off Job. Restarted Iggy, and it started.
+3. Deleted both bench streams with the CLI (the user confirmed they were throwaway). Both deletes hit the failure
+   above, and the state log stayed at 7,720 bytes from 2026-11-28 20:48. The delete had removed the directory from
+   step 2 again.
+4. Recreated that directory and restarted Iggy once more to prove it survives a restart. It came back with
+   streams 0, 1 and 2.
+5. Stream 0 `can-pub-sub-probe` was intact throughout:
+   - 12 topics, 89,124,498 messages;
+   - 101 segment files adding up to 99.29 GB on disk, which matches Iggy's own count.
+6. Afterwards:
+   - All four FlinkDeployments went back to RUNNING by 14:33 UTC.
+   - Consumer groups `archive-writer`, `can-decode` and `session-tracker` have their members back.
+   - Today's alerts (TargetDown iggy, KubePodCrashLooping, ArchiveWriterSilent) cleared.
+
+## Left as is
+
+- `bench-decode-old` and `bench-decode-new` are still there, with 0 messages. Deleting them again would set the
+  same trap.
+- To remove them for good, the delete has to succeed in one go. Untested ideas:
+  - run Iggy with a single shard for the delete, so shard 0 owns every partition;
+  - upgrade past 0.8.0 and check whether the order (state log after files) or the file handling changed;
+  - stop Iggy and fix the state log offline. It's a binary format, so this is a last resort.
+- Partitions `streams/1/topics/1/partitions/0` and `streams/2/topics/0/partitions/0` lost their segment files in the
+  failed delete. Iggy recreated them empty at startup, and these streams held no messages.
+
+## What to check after any Iggy restart
+
+`kubectl logs -n pub-sub deploy/iggy | grep "Cannot read partitions"`. If it names a partition, the fastest
+safe fix is to create that empty directory. Don't delete the stream: that's what caused this.
