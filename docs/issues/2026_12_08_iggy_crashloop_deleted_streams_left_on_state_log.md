@@ -67,8 +67,24 @@ the state log. The next restart then replays the stream, finds directories missi
   same trap.
 - To remove them for good, the delete has to succeed in one go. Untested ideas:
   - run Iggy with a single shard for the delete, so shard 0 owns every partition;
-  - upgrade past 0.8.0 and check whether the order (state log after files) or the file handling changed;
+  - upgrade past 0.8.0 (details below);
   - stop Iggy and fix the state log offline. It's a binary format, so this is a last resort.
+
+### Newer releases (read from source, 2026-12-08)
+
+- **The order is reversed in 0.9.0 and 0.10.0.** A delete is committed to the metadata log first. Each partition's
+  owning shard then removes the directory in the background (`tear_down_owned_partition` in
+  `core/server/src/partition_reconciler.rs`), and a failed removal is retried with backoff. A half-finished delete
+  can no longer leave the stream in the log with its files gone, which is what crash-looped 0.8.0.
+  0.10.0 also waits for the partition's in-flight writes to finish before removing anything.
+  Read at tags `server-0.9.0` (71f29618) and `server-0.10.0` (91e02063).
+- ⚠ unverified: on NFS the removal may still fail. Neither release handles `.nfs` files, and the partition's open
+  files are only dropped after the removal succeeds, so it may retry until the next restart and leave an empty
+  directory behind. That would be leftover files, not a crash. Settle it by creating and deleting a throwaway
+  stream on a test instance that uses the NFS volume.
+- Per the release posts, neither release can read 0.8.x data, and 0.10.0 can't read 0.9.x data: "until 1.0.0, an
+  upgrade means starting from a fresh data directory". Clients and the server must be upgraded together (0.10.0
+  refuses 0.9.x clients at login). Stream 0's history would not carry over.
 - Partitions `streams/1/topics/1/partitions/0` and `streams/2/topics/0/partitions/0` lost their segment files in the
   failed delete. Iggy recreated them empty at startup, and these streams held no messages.
 
