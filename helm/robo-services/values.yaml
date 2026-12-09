@@ -201,21 +201,21 @@ archiveWriter:
   image:
     repository: dwilson2547/robo-services-archive-writer
     pullPolicy: IfNotPresent
-    tag: 20261127-v2
+    tag: 20261208-all-topics-zstd
   topics:
     iggyStream: can-pub-sub-probe
+    # "*" = every topic in the stream when the writer starts (picked up again at each restart).
+    # A topic new to the writer starts at the oldest message Iggy still has (a backfill).
     names:
-      - telemetry.raw.gps
-      - telemetry.raw.imu
-      - telemetry.raw.can
-      - telemetry.raw.rtk
+      - "*"
   s3:
     endpoint: http://192.168.0.10:30320
     bucket: race-logger
     keyPrefix: raw-telemetry
   batching:
-    maxRecordsPerFile: 250
-    maxSecondsPerFile: 30
+    # zstd Parquet per session and hour: ~20k rows compress about 3x better than the old 250-row files
+    maxRecordsPerFile: 20000
+    maxSecondsPerFile: 300
     idleSleepSeconds: "1.0"
   # consumer group whose stored offset is each topic's position; it moves only after an upload
   group: archive-writer
