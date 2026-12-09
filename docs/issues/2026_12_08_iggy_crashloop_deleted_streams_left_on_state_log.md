@@ -124,6 +124,10 @@ Upgrade gotchas found on the way:
 - Without `encoding_secret`/`decoding_secret` the server generates a JWT secret at boot, so HTTP tokens stop
   working after every restart.
 - The built-in defaults bind TCP, HTTP, QUIC and WebSocket to 127.0.0.1.
+- More found 2026-12-09, all tested on a local 0.9.0: `IGGY_PATH` replaces `IGGY_SYSTEM_PATH`, CORS origins
+  are one bracketed list, a `0.0.0.0` bind needs `IGGY_NODE_ADVERTISED_ADDRESS`, `/metrics` needs a token,
+  and topics get no retention unless it is set at creation. Details and the cutover plan:
+  `docs/plans/2026-12-09-iggy-0.9.0-migration.md`.
 - Per the release posts, neither release can read 0.8.x data, and 0.10.0 can't read 0.9.x data: "until 1.0.0, an
   upgrade means starting from a fresh data directory". Clients and the server must be upgraded together (0.10.0
   refuses 0.9.x clients at login). Stream 0's history would not carry over (since 2026-12-09 the Parquet
