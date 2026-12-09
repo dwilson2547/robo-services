@@ -126,7 +126,16 @@ Upgrade gotchas found on the way:
 - The built-in defaults bind TCP, HTTP, QUIC and WebSocket to 127.0.0.1.
 - Per the release posts, neither release can read 0.8.x data, and 0.10.0 can't read 0.9.x data: "until 1.0.0, an
   upgrade means starting from a fresh data directory". Clients and the server must be upgraded together (0.10.0
-  refuses 0.9.x clients at login). Stream 0's history would not carry over.
+  refuses 0.9.x clients at login). Stream 0's history would not carry over (since 2026-12-09 the Parquet
+  archive holds all of it).
+- The 0.10.0 source agrees, and promises less (read 2026-12-09 at `server-0.10.0`): the metadata snapshot reader
+  accepts formats 14–15 only (0.9.0 writes 5), and the oldest client protocol accepted at login equals the
+  current one (0.12.2), with the comment "Keep this equal to the current protocol unless compatibility with older
+  released protocols has been verified. Decide the range per stable release." So even a 0.10.x patch may refuse
+  0.10.0 clients; treat every pre-1.0 upgrade as fresh data plus all clients at once.
+- 0.10.0 also changes the Python SDK (release post): `poll_messages` takes `PollOptions`, consumer groups commit
+  nothing by default, Python 3.11+ (our images are 3.12/3.13). Our Python clients (`archive_writer`,
+  `archive_verify`, `can_decode`, `session_tracker`, `vehicle_state`) would need code changes, not just a pin.
 
 ## What to check after any Iggy restart
 
