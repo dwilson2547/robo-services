@@ -108,9 +108,10 @@ Setup: `apache/iggy:0.9.0` in a Job on k8s-worker1, 4 shards, a fresh `nfs-datas
 - Stream 0 growth, from segment file mtimes: about 81 GB written in November and 18.5 GB over 2026-12-01..08,
   so roughly 2.3-2.7 GB a day. With nothing deleted, that fills a worker's free space in about 4-5 months, so
   local storage needs retention.
-- Local storage pins Iggy to one node, and a lost disk loses Iggy's copy. ⚠ unverified: how much of it the
-  archive writer already holds (which topics it uploads) was not checked. The `race-logger` bucket itself is not
-  backed up yet (TODO "Back up the telemetry archive").
+- Local storage pins Iggy to one node, and a lost disk loses Iggy's copy. Since 2026-12-09 the archive writer
+  archives every topic of the stream (it was the four raw topics before), so the archive holds what Iggy holds
+  once its backfill has caught up. The `race-logger` bucket itself is not backed up yet (TODO "Back up the
+  telemetry archive").
 
 Upgrade gotchas found on the way:
 
