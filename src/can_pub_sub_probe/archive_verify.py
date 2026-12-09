@@ -1,4 +1,4 @@
-"""Is every record still on the raw topics also in the Parquet archive?
+"""Is every record still on the archived topics also in the Parquet archive?
 
     python -m can_pub_sub_probe.archive_verify [--topics a,b] [--backfill]
 
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import collections
 import hashlib
 import io
@@ -29,8 +30,8 @@ from pathlib import Path
 import pyarrow.parquet as pq
 from apache_iggy import IggyClient, PollingStrategy
 
-from .archive_writer import (ArchiveWriterSettings, BufferState, build_buffer_key, build_s3_client, flush_buffer,
-                             normalize_record, sanitize_path_value)
+from .archive_writer import (ALL_TOPICS, ArchiveWriterSettings, BufferState, build_buffer_key, build_s3_client,
+                             flush_buffer, list_topics, normalize_record, sanitize_path_value)
 from .iggy_backend import IggyMessage, _decode_message
 
 BATCH = 2000
@@ -49,7 +50,7 @@ def session_of(payload_text: str) -> str:
 
 
 async def read_topic(client, stream: str, topic: str):
-    """Every retained message as (offset, payload text, headers)."""
+    """Every retained message as (offset, payload text, headers, payload bytes)."""
     offset, first = 0, True
     while True:
         strategy = PollingStrategy.First() if first else PollingStrategy.Offset(offset)
@@ -59,7 +60,7 @@ async def read_topic(client, stream: str, topic: str):
             return
         for message in messages:
             payload, headers = _decode_message(message.payload())
-            yield message.offset(), payload.decode("utf-8", errors="replace"), headers
+            yield message.offset(), payload.decode("utf-8", errors="replace"), headers, payload
         offset = messages[-1].offset() + 1
 
 
@@ -70,8 +71,14 @@ def archived_digests(s3, bucket: str, prefix: str, topic: str, session: str, wor
 
     def get(key: str) -> list[int]:
         body = io.BytesIO(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
-        column = pq.read_table(body, columns=["payload_json"], partitioning=None).column("payload_json")
-        return [digest(text) for text in column.to_pylist()]
+        columns = [c for c in ("payload_json", "payload_base64") if c in pq.read_schema(body).names]
+        body.seek(0)
+        table = pq.read_table(body, columns=columns, partitioning=None)
+        texts = table.column("payload_json").to_pylist()
+        if "payload_base64" in columns:  # binary payloads: compare as Iggy's side reads them
+            texts = [t if t is not None else base64.b64decode(b).decode("utf-8", errors="replace")
+                     for t, b in zip(texts, table.column("payload_base64").to_pylist())]
+        return [digest(text) for text in texts]
 
     found: collections.Counter = collections.Counter()
     with ThreadPoolExecutor(workers) as pool:
@@ -93,7 +100,7 @@ async def verify_topic(client, s3, settings, topic: str, work: Path, backfill: b
         buffers.clear()
 
     total, last = 0, None
-    async for offset, text, _ in read_topic(client, settings.iggy_stream, topic):
+    async for offset, text, _, _ in read_topic(client, settings.iggy_stream, topic):
         buffers[session_of(text)].append(digest(text))
         total, last = total + 1, offset
         if total % 500_000 == 0:
@@ -120,7 +127,7 @@ async def verify_topic(client, s3, settings, topic: str, work: Path, backfill: b
     if missing:
         wanted = {session: collections.Counter(c) for session, c in missing.items()}
         states: dict = {}
-        async for offset, text, headers in read_topic(client, settings.iggy_stream, topic):
+        async for offset, text, headers, payload in read_topic(client, settings.iggy_stream, topic):
             if offset > last:
                 break
             session = session_of(text)
@@ -128,7 +135,7 @@ async def verify_topic(client, s3, settings, topic: str, work: Path, backfill: b
             if not left or left[(key := digest(text))] <= 0:
                 continue
             left[key] -= 1
-            record = normalize_record(topic=topic, message=IggyMessage(text.encode("utf-8"), headers, offset),
+            record = normalize_record(topic=topic, message=IggyMessage(payload, headers, offset),
                                       archived_at=datetime.now(UTC))
             dates[record["event_date"]] += 1
             if backfill:
@@ -152,6 +159,11 @@ async def run(settings, topics: list[str], backfill: bool, client=None, s3=None,
         client = IggyClient.from_connection_string(settings.iggy_connection_string)
         await client.connect()
     s3 = s3 or build_s3_client(settings)
+    if ALL_TOPICS in topics:
+        topics = list(await list_topics(client, settings.iggy_stream))
+        if not topics:
+            log(f"stream {settings.iggy_stream!r} has no topics: nothing was checked")
+            return 1
     short = 0
     with tempfile.TemporaryDirectory(prefix="verify-") as work:
         for topic in topics:
@@ -167,7 +179,7 @@ async def run(settings, topics: list[str], backfill: bool, client=None, s3=None,
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--topics", help="comma separated; default the writer's topics")
+    ap.add_argument("--topics", help="comma separated, or * for all; default the writer's topics")
     ap.add_argument("--backfill", action="store_true", help="write the missing records to the archive")
     a = ap.parse_args(argv)
     sys.stdout.reconfigure(line_buffering=True)

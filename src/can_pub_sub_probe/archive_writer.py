@@ -1,4 +1,4 @@
-"""Raw topics -> Parquet in the archive bucket, without losing records.
+"""Iggy topics -> Parquet in the archive bucket, without losing records.
 
 Each topic is read by explicit offset. A topic's position is the stored offset of
 the consumer group `archive-writer`, and it only moves once every record up to it
@@ -8,6 +8,11 @@ and rewrites: a record can be archived twice (same `iggy_offset`), never skipped
     python -m can_pub_sub_probe.archive_writer                      # run
     python -m can_pub_sub_probe.archive_writer --seed latest        # set each topic's position, and exit
 
+ARCHIVE_WRITER_TOPICS is a comma-separated list, or `*` for every topic the stream has
+when the writer starts (a topic created later is picked up at the next restart). A payload
+that is not UTF-8 is kept as `payload_base64` (and `payload_json` is null), so nothing is
+stored lossily.
+
 Run one instance only (Deployment strategy Recreate): a partition belongs to one
 group member. A group with no stored offset starts at the first retained message.
 """
@@ -16,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import datetime as _datetime
 import io
 import json
@@ -39,8 +45,23 @@ from .iggy_backend import IggyMessage, _decode_message
 
 LOG = logging.getLogger("archive-writer")
 PARTITION = 0
-# records held in memory per topic while uploads fail; then the topic stops being read
-MAX_UNFLUSHED = 20_000
+# records held in memory per topic (at least this, and room for two full files); at that
+# point every buffer is uploaded, and while uploads fail the topic stops being read
+MIN_UNFLUSHED = 20_000
+# messages asked of Iggy per poll; a file can span many polls
+POLL_BATCH = 1_000
+# zstd-3 on 15k CAN rows: 31 B/row against Snappy's 78 (and 104 in 250-row files), 2026-12-08
+PARQUET_COMPRESSION = "zstd"
+PARQUET_COMPRESSION_LEVEL = 3
+ALL_TOPICS = "*"
+# stop probing topic ids after this many unused ids in a row
+MAX_TOPIC_ID_GAP = 64
+# with `*` and a stream that has no topics yet, look again this often
+TOPIC_WAIT_S = 30.0
+
+
+class NoTopics(RuntimeError):
+    pass
 # this many failed reads or offset stores in a row: exit, and restart from the stored offsets
 MAX_IGGY_FAILURES = 5
 UNPLACED_GIVE_UP_S = 60.0
@@ -70,8 +91,7 @@ class ArchiveWriterSettings:
         topics = tuple(
             topic.strip()
             for topic in os.getenv(
-                "ARCHIVE_WRITER_TOPICS",
-                "telemetry.raw.gps,telemetry.raw.imu,telemetry.raw.can,telemetry.raw.rtk",
+                "ARCHIVE_WRITER_TOPICS", ALL_TOPICS,
             ).split(",")
             if topic.strip()
         )
@@ -84,8 +104,8 @@ class ArchiveWriterSettings:
             s3_access_key=require_env("ARCHIVE_WRITER_S3_ACCESS_KEY"),
             s3_secret_key=require_env("ARCHIVE_WRITER_S3_SECRET_KEY"),
             key_prefix=os.getenv("ARCHIVE_WRITER_KEY_PREFIX", "raw-telemetry"),
-            max_records_per_file=int(os.getenv("ARCHIVE_WRITER_MAX_RECORDS_PER_FILE", "250")),
-            max_seconds_per_file=float(os.getenv("ARCHIVE_WRITER_MAX_SECONDS_PER_FILE", "30")),
+            max_records_per_file=int(os.getenv("ARCHIVE_WRITER_MAX_RECORDS_PER_FILE", "20000")),
+            max_seconds_per_file=float(os.getenv("ARCHIVE_WRITER_MAX_SECONDS_PER_FILE", "300")),
             idle_sleep_seconds=float(os.getenv("ARCHIVE_WRITER_IDLE_SLEEP_SECONDS", "1.0")),
             group=os.getenv("ARCHIVE_WRITER_GROUP", "archive-writer"),
         )
@@ -118,6 +138,7 @@ class TopicArchiver:
         self.waiting_from: int | None = None  # the topic's end when we first asked for a position
         self.new_since: float | None = None
         self.offer: asyncio.Task | None = None  # the one wait for the group's first message
+        self.max_unflushed = max(MIN_UNFLUSHED, 2 * settings.max_records_per_file)
 
     async def join(self) -> None:
         self.group = await self.client.consumer_group(
@@ -175,11 +196,11 @@ class TopicArchiver:
     async def read(self) -> int:
         if self.next is None and not await self.find_position():
             return 0
-        if self.unflushed >= MAX_UNFLUSHED:
+        if self.unflushed >= self.max_unflushed:
             return 0
         messages = await self.client.poll_messages(
             self.settings.iggy_stream, self.topic, PARTITION, PollingStrategy.Offset(self.next),
-            self.settings.max_records_per_file, False)
+            POLL_BATCH, False)
         if not messages:
             return 0
         if messages[0].offset() > self.next:
@@ -197,10 +218,16 @@ class TopicArchiver:
         return len(messages)
 
     async def flush(self, *, everything: bool = False) -> None:
+        """Upload every buffer that is full or old enough. When the topic holds as many records
+        as it may, also upload the largest partly filled buffers until it is down to half:
+        otherwise buffers of an hour or session that has ended would stop reading until they
+        age out (and uploading all of them would make many small files)."""
         now = datetime.now(UTC)
-        for key, state in list(self.buffers.items()):
+        crowded = self.unflushed >= self.max_unflushed
+        for key, state in sorted(self.buffers.items(), key=lambda item: -len(item[1].records)):
             due = (everything or len(state.records) >= self.settings.max_records_per_file
-                   or (now - state.started_at).total_seconds() >= self.settings.max_seconds_per_file)
+                   or (now - state.started_at).total_seconds() >= self.settings.max_seconds_per_file
+                   or (crowded and self.unflushed > self.max_unflushed // 2))
             if not due:
                 continue
             try:
@@ -238,13 +265,60 @@ class TopicArchiver:
         return read
 
 
+async def list_topics(client, stream: str) -> tuple[str, ...]:
+    """Every topic's name. The SDK has no list call, so ask for topic ids 0, 1, 2, ... until
+    the stream's topic count is found (ids of deleted topics stay unused)."""
+    details = await client.get_stream(stream)
+    if details is None:
+        return ()
+    names: list[str] = []
+    topic_id = misses = 0
+    while len(names) < details.topics_count and misses < MAX_TOPIC_ID_GAP:
+        topic = await client.get_topic(stream, topic_id)
+        if topic is None:
+            misses += 1
+        else:
+            names.append(topic.name)
+            misses = 0
+        topic_id += 1
+    if len(names) < details.topics_count:  # never archive a partial list quietly
+        raise RuntimeError(f"{stream}: found {len(names)} of {details.topics_count} topics "
+                           f"(ids 0..{topic_id - 1}); is MAX_TOPIC_ID_GAP too small?")
+    return tuple(names)
+
+
+async def resolve_topics(settings: ArchiveWriterSettings, client) -> tuple[str, ...]:
+    """The configured topics; `*` anywhere in the list means all of the stream's topics."""
+    if ALL_TOPICS not in settings.topics:
+        return settings.topics
+    topics = await list_topics(client, settings.iggy_stream)
+    if not topics:
+        raise NoTopics(f"stream {settings.iggy_stream!r} has no topics to archive")
+    return topics
+
+
 async def run(settings: ArchiveWriterSettings, s3, stop: asyncio.Event, client_factory=None,
               report_every_s: float = 30.0) -> None:
     client_factory = client_factory or (lambda: IggyClient.from_connection_string(settings.iggy_connection_string))
     archivers = []
-    for topic in settings.topics:
-        client = client_factory()
-        await client.connect()
+    first = client_factory()
+    await first.connect()
+    while True:
+        try:
+            topics = await resolve_topics(settings, first)
+            break
+        except NoTopics as error:  # e.g. a new cluster where nothing has created the stream yet
+            LOG.warning("%s; looking again in %.0f s", error, TOPIC_WAIT_S)
+            try:
+                await asyncio.wait_for(stop.wait(), TOPIC_WAIT_S)
+                return
+            except asyncio.TimeoutError:
+                pass
+    LOG.info("archiving %d topics: %s", len(topics), ",".join(topics))
+    for index, topic in enumerate(topics):
+        client = first if index == 0 else client_factory()
+        if index:
+            await client.connect()
         if await client.get_stream(settings.iggy_stream) is None:
             await client.create_stream(settings.iggy_stream)
         if await client.get_topic(settings.iggy_stream, topic) is None:
@@ -286,9 +360,12 @@ async def run(settings: ArchiveWriterSettings, s3, stop: asyncio.Event, client_f
 
 async def seed(settings: ArchiveWriterSettings, target: str) -> None:
     """Store a position per topic: `latest` (everything there is already archived) or an offset."""
-    for topic in settings.topics:
-        client = IggyClient.from_connection_string(settings.iggy_connection_string)
-        await client.connect()
+    first = IggyClient.from_connection_string(settings.iggy_connection_string)
+    await first.connect()
+    for index, topic in enumerate(await resolve_topics(settings, first)):
+        client = first if index == 0 else IggyClient.from_connection_string(settings.iggy_connection_string)
+        if index:
+            await client.connect()
         archiver = TopicArchiver(settings, None, client, topic)
         offset = await archiver.end() - 1 if target == "latest" else int(target)
         if offset < 0:
@@ -335,9 +412,12 @@ def build_s3_client(settings: ArchiveWriterSettings):
 
 
 def normalize_record(*, topic: str, message: IggyMessage, archived_at: datetime) -> dict[str, Any]:
-    payload_text = message.payload.decode("utf-8", errors="replace")
     try:
-        payload_obj = json.loads(payload_text)
+        payload_text, payload_base64 = message.payload.decode("utf-8"), None
+    except UnicodeDecodeError:  # binary (e.g. protobuf): keep the bytes, not a lossy decode
+        payload_text, payload_base64 = None, base64.b64encode(message.payload).decode("ascii")
+    try:
+        payload_obj = json.loads(payload_text) if payload_text is not None else None
     except ValueError:
         payload_obj = None
     if not isinstance(payload_obj, dict):  # archive it as it came rather than stop on it
@@ -358,6 +438,7 @@ def normalize_record(*, topic: str, message: IggyMessage, archived_at: datetime)
         "archived_at": archived_at.isoformat().replace("+00:00", "Z"),
         "headers_json": json.dumps(message.headers, separators=(",", ":"), sort_keys=True),
         "payload_json": payload_text,
+        "payload_base64": payload_base64,
         "iggy_offset": message.offset,
     }
 
@@ -383,7 +464,7 @@ def flush_buffer(settings: ArchiveWriterSettings, s3, key: BufferKey, state: Buf
     )
     table = pa.Table.from_pylist(state.records)
     output = io.BytesIO()
-    pq.write_table(table, output, compression="snappy")
+    pq.write_table(table, output, compression=PARQUET_COMPRESSION, compression_level=PARQUET_COMPRESSION_LEVEL)
     output.seek(0)
     s3.put_object(
         Bucket=settings.s3_bucket,

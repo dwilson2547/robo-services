@@ -55,9 +55,12 @@ helm template demo ./helm/robo-services \
   --set archiveWriter.enabled=true
 ```
 
-The archive writer defaults to `startStrategy=latest` so new deployments start near the live tip
-instead of immediately draining historical topic backlog. Set `archiveWriter.startStrategy=earliest`
-when you explicitly want a backfill.
+`archiveWriter.topics.names: ["*"]` archives every topic the stream has when the writer starts; a
+topic created later is picked up at its next restart. A topic the writer's consumer group has no position
+for starts at the oldest message Iggy still has, so adding a topic backfills it. To start at the live tip
+instead, run the writer once with `--seed latest` and `ARCHIVE_WRITER_TOPICS` set to just the new topics
+(with `*` it would also move every other topic to its tip and skip whatever was not archived yet). Files are zstd Parquet
+of up to `batching.maxRecordsPerFile` records or `batching.maxSecondsPerFile` seconds per session and hour.
 
 To temporarily render the legacy in-chart Mosquitto for local-only testing:
 

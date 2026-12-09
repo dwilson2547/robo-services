@@ -7,7 +7,8 @@
       dwilson2547/robo-services-archive-writer:<tag> /repo/tests/integration/archive_writer_iggy.py
 
 Every message sent must end up archived through restarts, kills, upload failures,
-a long quiet spell and a second copy. Not covered here: an Iggy server restart.
+a long quiet spell and a second copy. The writer is given `*`, so it must find the
+stream's topics itself, and its files must be zstd. Not covered here: an Iggy server restart.
 """
 
 import asyncio
@@ -55,7 +56,8 @@ async def writer(root):
 async def main() -> int:
     out = pathlib.Path(tempfile.mkdtemp())
     log = pathlib.Path(tempfile.mkdtemp())
-    env = dict(os.environ, IGGY_CONNECTION_STRING=CS, IGGY_STREAM=STREAM, ARCHIVE_WRITER_TOPICS=",".join(TOPICS),
+    env = dict(os.environ, IGGY_CONNECTION_STRING=CS, IGGY_STREAM=STREAM, ARCHIVE_WRITER_TOPICS="*",
+               ARCHIVE_WRITER_MAX_RECORDS_PER_FILE="500",
                ARCHIVE_WRITER_S3_ACCESS_KEY="x", ARCHIVE_WRITER_S3_SECRET_KEY="x",
                ARCHIVE_WRITER_MAX_SECONDS_PER_FILE="3", ARCHIVE_WRITER_IDLE_SLEEP_SECONDS="0.3")
     client = IggyClient.from_connection_string(CS)
@@ -157,6 +159,10 @@ async def main() -> int:
         second.kill()
     await check("nothing missing with a second copy around")
     stop(p)
+    codecs = {pq.ParquetFile(f).metadata.row_group(0).column(0).compression for f in out.glob("*.parquet")}
+    print(f"{'OK     ' if codecs == {'ZSTD'} else 'FAIL   '} files are zstd: {codecs}", flush=True)
+    if codecs != {"ZSTD"}:
+        failures.append("codec")
     print("FAILED: " + ", ".join(failures) if failures else "all passed")
     return 1 if failures else 0
 
