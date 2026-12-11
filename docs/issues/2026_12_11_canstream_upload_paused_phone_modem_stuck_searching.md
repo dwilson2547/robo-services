@@ -1,0 +1,60 @@
+# Issue: CANStream upload paused mid-drive; the phone's modem lost 5G and stayed "Searching"
+
+**Date:** 2026-12-11
+**Component:** the phone's cellular modem (not CANStream); CANStream 0.6.0 `mqtt/Publisher.kt` reconnect timing
+**Symptoms:**
+- Live upload stopped about 5 minutes into a drive (music streaming at the same time).
+- The phone showed no mobile data and would not reconnect until airplane mode was
+  turned on and off.
+
+**Outcome:** nothing lost. The session (registry `sessions.id` 68717, 12:10:05–12:28:39
+EST) has 1115 of 1115 frames; the gap arrived after the phone was back online.
+
+---
+
+## Timeline (verified: phone `dumpsys activity service com.android.phone/.TelephonyDebugService`, logcat, registry `session_frames`)
+
+| Time (EST) | What |
+|---|---|
+| 12:15:36 | Last frame received live (captured 12:15:31; ~6 s lag is normal for this pipeline) |
+| 12:15:41 | Modem reports `LOST_CONNECTION` on both data bearers (internet and IMS) at once, on 5G standalone (`NR_SA`), with `tearDownReason=NONE` |
+| 12:15:42–44 | Two data re-setups fail (`NOT_SPECIFIED`); voice registration goes out of service |
+| 12:15:45 | Fully out of service; network name "(Searching)" |
+| 12:15:45–12:22:25 | Stays `NOT_REG_SEARCHING` (LTE and NR scans) for 6 min 40 s |
+| 12:22:25 | Airplane mode on: radio powered off |
+| 12:22:32 | Airplane off: registered on LTE in about 2 s; internet bearer up at 12:22:33 |
+| 12:24:21 | Backlog starts arriving, oldest first, ~7–8 frames/s |
+| 12:26:05 | Caught up; live again |
+
+Wi-Fi was off for the drive, so cellular was the only path.
+
+## Why it is not CANStream (verified)
+
+- No crash, ANR or tombstone in the dropbox since the phone booted (2026-12-09); the crash
+  log buffer is empty; `system_server` was not restarted.
+- CANStream's process (`ApplicationExitInfo`) has been alive since 2026-12-10 20:30, so it
+  did not die during the drive.
+- The failure is the modem losing its registration, voice included. An app has no way to
+  do that; airplane mode fixed it because it power-cycles the modem.
+- The phone's earlier `LOST_CONNECTION` drops (12-09 to 12-11) all carry
+  `CONNECTIVITY_SERVICE_UNWANTED` (Wi-Fi taking over at home). This is the only one in the
+  phone's log that also took IMS down and was followed by no service.
+
+## The 1 min 48 s after the network returned (hypothesis, timing fits)
+
+The backlog started 108 s after mobile data was back. `Publisher.run()` retries a failed
+connect with backoff 5 s doubling to a 120 s cap and does not listen for network changes.
+Retries from 12:15:41 land near +5, +15, +35, +75, +155, +275, +395 and +515 s; +395 s
+(12:22:16) is just before data returned and +515 s (12:24:16) is 5 s before the first
+frame arrived. The app logs nothing in a release build, so its connect attempts can't be
+read back to settle this.
+
+**Possible follow-up:** wake the reconnect loop from a `ConnectivityManager`
+`NetworkCallback.onAvailable` so it reconnects as soon as the network returns.
+
+## If the modem sticks again
+
+It is a modem/network state (5G SA losing a cell and not recovering), seen once here.
+Airplane on/off is the fix. If it recurs, check whether it happens at the same place on
+the route (the session's GPS) and consider setting the phone's network mode to LTE/5G NSA
+for drives.
