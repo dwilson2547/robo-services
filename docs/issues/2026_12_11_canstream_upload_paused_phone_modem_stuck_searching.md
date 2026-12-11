@@ -49,8 +49,11 @@ Retries from 12:15:41 land near +5, +15, +35, +75, +155, +275, +395 and +515 s; 
 frame arrived. The app logs nothing in a release build, so its connect attempts can't be
 read back to settle this.
 
-**Possible follow-up:** wake the reconnect loop from a `ConnectivityManager`
-`NetworkCallback.onAvailable` so it reconnects as soon as the network returns.
+**Fixed in CANStream 0.6.1** (canstream PR #10, released 2026-12-11): a default-network
+callback ends the retry wait as soon as a network becomes the default, regains
+validation, or stops being blocked for the app, and restarts the backoff at 5 s. On this
+outage the cellular network was torn down (netId 115 at 12:15:41) and a new one came up
+(netId 120 at 12:22:32.9), which is the `onAvailable` case.
 
 ## If the modem sticks again
 
