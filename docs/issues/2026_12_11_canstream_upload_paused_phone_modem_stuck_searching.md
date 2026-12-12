@@ -74,9 +74,24 @@ chain OEM_DENY_3; Wi-Fi stayed up), then restored.
 
 Same run, a separate behaviour that 0.6.1 does not change: for the first ~97 s of the cut,
 the app still treated the old connection as up (keepalive 60 s). The client refused the 82
-frames from that time (`frames_not_sent: 82`). The cause is probably Paho's in-flight limit
-(⚠ unverified). The frame log kept them, and the catch-up worker sent all 82 two minutes
-after Stop, giving 429/429.
+frames from that time (`frames_not_sent: 82`). The cause is Paho's in-flight limit. Paho
+1.2.5's `ClientState.send` throws `MAX_INFLIGHT` once 10 publishes await their ack, and
+canstream's fake-broker test fails the same way with the limit at 10. The frame log kept the
+frames, and the catch-up worker sent all 82 two minutes after Stop, giving 429/429.
+
+**Fixed in CANStream 0.6.2** (canstream PR #11), for patchy coverage in general:
+- A connection is dropped as soon as Android reports the network lost or blocked, or after
+  15 s with no ack while frames wait (weak signal, where Android reports nothing).
+- 60 frames may await their ack, up from 10.
+- Retries come at least every 20 s, down from 2 min.
+
+The same 5-minute block on 0.6.2 (session 70265, 22:16–22:22 EST) gave these results:
+- The first retry came 5 s after the cut, against ~97 s before.
+- Retries came every 20–40 s.
+- All 313 frames from the cut arrived about 0.5 s after the restore.
+- The trip ended at 363/363 with 0 not sent, without the catch-up.
+
+The 15 s stall check has only been tested against a test broker.
 
 ## If the modem sticks again
 
