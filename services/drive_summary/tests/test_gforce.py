@@ -198,3 +198,16 @@ def test_a_moving_fix_without_a_bearing_is_skipped():
     assert g.signed
     for w, lat in zip(TURNS, g.lateral):
         assert lat == pytest.approx(lat_for(w), abs=1e-9)
+
+
+def test_a_phone_heading_that_arrives_late_still_sets_the_sign():
+    # the phone's own GPS reports a turn 1-3 s after the gyro sees it (measured on 2026-11 drives)
+    for late in (1, 2, 3):
+        rows = drive(TURNS)
+        headings = [r["heading_deg"] for r in rows]
+        for i, r in enumerate(rows):
+            r["heading_deg"] = headings[max(0, i - late)]
+        g = g_forces(rows)
+        assert g.signed, late
+        for w, lat in zip(TURNS, g.lateral):  # the values come from the gyro, which is in step
+            assert lat == pytest.approx(lat_for(w), abs=1e-6)

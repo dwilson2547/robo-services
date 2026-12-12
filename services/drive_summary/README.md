@@ -15,7 +15,7 @@ Once a minute it picks up sessions that
 Sessions without vehicle_state rows (recorded before samples were frame-tagged)
 are skipped and reported once. Each summary is logged as one line.
 
-Metrics (`app/metrics.py`, version 4):
+Metrics (`app/metrics.py`, version 5):
 
 - duration, moving, idle time, and stops;
 - distance by GPS (the headline), by CAN speed, and by odometer;
@@ -26,8 +26,9 @@ Metrics (`app/metrics.py`, version 4):
   registry's `app/services/gforce.py` (the route map's `lon_g`/`lat_g`), so the map and
   the summary agree; a test fails if the copies differ. The yaw axis is the gyro axis
   the car turns about in the seconds its GPS heading is turning, so neither the mount nor
-  bumps matter. The yaw rate has to follow the heading rate (if it doesn't, the drive gets
-  no lateral g), and that match sets the sign: `peaks_g.lateral_right` / `lateral_left`
+  bumps matter. The yaw rate has to follow the heading rate, allowing for the phone's GPS
+  reporting turns 1-3 s late (if it doesn't, the drive gets no lateral g), and that match
+  sets the sign: `peaks_g.lateral_right` / `lateral_left`
   (version 4), null when there are too few turning headings to tell left from right;
 - coolant and oil temperatures;
 - a data-quality block.

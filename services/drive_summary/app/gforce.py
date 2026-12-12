@@ -9,9 +9,12 @@ dongle is mounted. Pure: rows in, one value per row out.
   can't pull it toward pitch or roll, and checked against them: the yaw rate must follow
   the heading rate, or the drive gets no lateral g at all. That match also sets the sign:
   positive means turning right (the car accelerates to the right, the people in it are
-  pushed left). Without enough turning headings to check against (no GPS, or a drive
-  that hardly turns) the axis is fitted on every moving second, the sign is unknown and
-  `lateral` holds magnitudes.
+  pushed left). The phone's own GPS reports heading changes 1-3 s after the gyro sees them
+  (the dongle's receiver does not), so the match tries the heading up to HEADING_LAGS_S
+  late and keeps the best; the lateral values themselves use only the gyro and CAN speed,
+  which are in step. Without enough turning headings to check against (no GPS, or a
+  drive that hardly turns) the axis is fitted on every moving second, the sign is
+  unknown and `lateral` holds magnitudes.
 
 The IMU's own linear acceleration is not used: it fades to about zero within 2-3 s of
 sustained braking or cornering. Measured 2026-12-11 on two drives, where this lateral
@@ -35,7 +38,8 @@ LATERAL_MIN_KPH = 10.0  # below this the turning is parking; speed x yaw rate is
 SIGN_MIN_KPH = 20.0  # GPS heading is trusted only while moving at least this fast
 TURNING_DEG_S = 3.0  # a heading changing at least this fast is a turn (fits the axis)
 MIN_SIGN_PAIRS = 10  # turning heading changes needed to fit, check and sign the axis
-MIN_SIGN_CORR = 0.5  # |correlation| of yaw rate with heading rate needed (measured 0.97-0.996)
+MIN_SIGN_CORR = 0.5  # |correlation| of yaw rate with heading rate needed (0.97-1.0 on dongle GPS, 0.5-0.73 phone GPS)
+HEADING_LAGS_S = (0, 1, 2, 3)  # how late the GPS heading may be, in rows (phone GPS best at 1-3)
 MAX_HEADING_G = 1.5  # a heading change needing more sideways g than this is a bad fix (e.g. no bearing, sent as 0)
 AXES = ("x", "y", "z")
 
@@ -131,24 +135,43 @@ def g_forces(rows: list[dict[str, Any]]) -> GForces:
         pairs.append((i, rate))
     turns = [i for i, rate in pairs if abs(rate) >= TURNING_DEG_S]
 
-    checked = len(turns) >= MIN_SIGN_PAIRS
-    axis = principal_axis([gyro[i] for i in (turns if checked else turning)])  # type: ignore[misc]
-    if axis is None:
-        return GForces(longitudinal, [None] * n, False, None)
+    def fit(rows_: list[int]) -> tuple[float, float, float] | None:
+        return principal_axis([gyro[i] for i in rows_ if gyro[i] is not None])  # type: ignore[misc]
 
-    def yaw_rate(i: int) -> float:  # deg/s about the axis
+    def yaw_about(axis_: tuple[float, float, float], i: int) -> float:  # deg/s about the axis
         g = gyro[i]
-        return g[0] * axis[0] + g[1] * axis[1] + g[2] * axis[2]  # type: ignore[index]
+        return g[0] * axis_[0] + g[1] * axis_[1] + g[2] * axis_[2]  # type: ignore[index]
 
     signed = False
-    if checked:
-        corr = _correlation([yaw_rate(i) for i, _ in pairs], [rate for _, rate in pairs])
-        if corr is None or abs(corr) < MIN_SIGN_CORR:
+    if len(turns) >= MIN_SIGN_PAIRS:
+        # the heading change in row i is matched with the gyro `lag` rows earlier
+        best: tuple[float, tuple[float, float, float]] | None = None
+        for lag in HEADING_LAGS_S:
+            def back(i: int) -> int | None:  # the row `lag` intervals before row i, if there is one
+                j = i - lag
+                ok = j >= 0 and abs(ts[i] - ts[j] - lag * interval) <= interval / 2 and gyro[j] is not None
+                return j if ok else None
+            lagged = [(back(i), rate) for i, rate in pairs if back(i) is not None]
+            axis_ = fit([j for j in map(back, turns) if j is not None])
+            if axis_ is None or len(lagged) < MIN_SIGN_PAIRS:
+                continue
+            corr = _correlation([yaw_about(axis_, j) for j, _ in lagged], [rate for _, rate in lagged])
+            if corr is not None and (best is None or abs(corr) > abs(best[0])):
+                best = (corr, axis_)
+        if best is None or abs(best[0]) < MIN_SIGN_CORR:
             # the gyro doesn't follow the car's turning: no axis to trust
             return GForces(longitudinal, [None] * n, False, None)
+        corr, axis = best
         signed = True
         if corr < 0:
             axis = (-axis[0], -axis[1], -axis[2])
+    else:
+        axis = fit(turning)  # type: ignore[assignment]
+        if axis is None:
+            return GForces(longitudinal, [None] * n, False, None)
+
+    def yaw_rate(i: int) -> float:
+        return yaw_about(axis, i)  # type: ignore[arg-type]
 
     lateral: list[float | None] = [None] * n
     for i in turning:
