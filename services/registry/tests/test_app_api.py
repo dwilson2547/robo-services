@@ -285,17 +285,18 @@ def test_track_comes_from_vehicle_state_for_the_owner_only(setup, monkeypatch):
         c.execute(text("CREATE SCHEMA IF NOT EXISTS telemetry; DROP TABLE IF EXISTS telemetry.vehicle_state;"
                        " CREATE TABLE telemetry.vehicle_state (t timestamptz, source_session text, device_id text,"
                        " lat float, lon float, speed_kph float, gps_speed_kph float, rpm float, throttle_pct float,"
-                       " brake_on bool, gear float, prndl text, brake_kpa float)"))
+                       " brake_on bool, gear float, prndl text, brake_kpa float, heading_deg float, gyro_mean jsonb)"))
         c.execute(text("INSERT INTO telemetry.vehicle_state VALUES"
-                       " ('2026-11-03 22:37:25+00', '77', 'phone-1', 42.5, -83.0, 0, 1, 750.25, 0, true, 15, 'P', 101.37),"
-                       " ('2026-11-03 22:37:26+00', '77', 'phone-1', null, null, 5, null, 800, 3, false, 1, 'D', 7.8),"
-                       " ('2026-11-03 22:37:27+00', '77', 'phone-1', 42.501, -83.0, null, 20.04, null, null, null, null, null, null),"
-                       " ('2026-11-03 22:37:25+00', '77', 'phone-2', 1, 1, 1, 1, 1, 1, false, 1, 'D', 1)"))
+                       " ('2026-11-03 22:37:25+00', '77', 'phone-1', 42.5, -83.0, 0, 1, 750.25, 0, true, 15, 'P', 101.37, null, null),"
+                       " ('2026-11-03 22:37:26+00', '77', 'phone-1', null, null, 5, null, 800, 3, false, 1, 'D', 7.8, null, null),"
+                       " ('2026-11-03 22:37:27+00', '77', 'phone-1', 42.501, -83.0, null, 20.04, null, null, null, null, null, null, null, null),"
+                       " ('2026-11-03 22:37:25+00', '77', 'phone-2', 1, 1, 1, 1, 1, 1, false, 1, 'D', 1, null, null)"))
     track = client.get("/api/app/sessions/77/track", headers=bearer("sub-a")).json()
-    assert track["columns"] == ["s", "lat", "lon", "speed_kph", "rpm", "throttle_pct", "brake_on", "gear", "prndl", "brake_kpa"]
-    assert track["rows"] == [  # CAN speed first, else GPS; rows without a fix are left out
-        [0.0, 42.5, -83.0, 0.0, 750.2, 0.0, True, 15.0, "P", 101.4],
-        [2.0, 42.501, -83.0, 20.0, None, None, None, None, None, None],
+    assert track["columns"] == ["s", "lat", "lon", "speed_kph", "rpm", "throttle_pct", "brake_on", "gear", "prndl",
+                                "brake_kpa", "lon_g", "lat_g"]
+    assert track["rows"] == [  # CAN speed first, else GPS; rows without a fix are left out; no IMU, no g
+        [0.0, 42.5, -83.0, 0.0, 750.2, 0.0, True, 15.0, "P", 101.4, None, None],
+        [2.0, 42.501, -83.0, 20.0, None, None, None, None, None, None, None, None],
     ]
     setup.update(email="b@example.com")
     assert client.get("/api/app/sessions/77/track", headers=bearer("sub-b")).status_code == 404
@@ -335,3 +336,43 @@ def test_tracks_found_near_a_zip_added_and_listed_nearest_first(setup, monkeypat
     assert [t["name"] for t in listed] == ["Near Kart", "Far Raceway"]
     assert listed[0]["added_by_me"] is True and listed[0]["distance_km"] < 2 and listed[0]["has_start_line"] is False
     assert client.post("/api/app/tracks/ingest", json={"token": "old", "selected_indices": [0]}, headers=bearer("sub-a")).status_code == 410
+
+
+def test_track_carries_g_signed_from_the_gps_heading(setup, monkeypatch):
+    """A 50 km/h drive turning right then left, the dongle upside down (a right turn reads +z):
+    lat_g + right / - left; lon_g from the CAN speed of the row's neighbours, also across a
+    row with no fix (that row is left out, its neighbours keep their g)."""
+    import json
+    import math
+    from datetime import UTC, datetime, timedelta
+
+    setup.update(email="a@example.com")
+    client.get("/api/app/me", headers=bearer("sub-a"))
+    monkeypatch.setattr(settings, "timescale_database_url", URL)
+    turns = [0, 10, 20, 10, 0, -15, -15, 0] * 3  # deg/s, + = compass heading increasing
+    speeds = [50.0] * len(turns)
+    speeds[2], speeds[3] = 46.4, 42.8  # braking 3.6 km/h a second: -0.102 g at rows 2 and 3
+    t0, heading, values = datetime(2026, 12, 11, 17, 0, tzinfo=UTC), 0.0, []
+    for i, (w, kph) in enumerate(zip(turns, speeds)):
+        heading = (heading + w) % 360
+        fix = i != 3
+        values.append({"t": t0 + timedelta(seconds=i), "lat": 42.5 if fix else None, "lon": -83.0 if fix else None,
+                       "kph": kph, "heading": heading if fix else None, "gyro": json.dumps({"x": 0, "y": 0, "z": w})})
+    with engine.begin() as c:
+        c.execute(text("INSERT INTO sessions (source_session, device_id, user_sub) VALUES ('78', 'phone-1', 'sub-a')"))
+        c.execute(text("CREATE SCHEMA IF NOT EXISTS telemetry; DROP TABLE IF EXISTS telemetry.vehicle_state;"
+                       " CREATE TABLE telemetry.vehicle_state (t timestamptz, source_session text, device_id text,"
+                       " lat float, lon float, speed_kph float, gps_speed_kph float, rpm float, throttle_pct float,"
+                       " brake_on bool, gear float, prndl text, brake_kpa float, heading_deg float, gyro_mean jsonb)"))
+        c.execute(text("INSERT INTO telemetry.vehicle_state (t, source_session, device_id, lat, lon, speed_kph,"
+                       " gps_speed_kph, heading_deg, gyro_mean) VALUES (:t, '78', 'phone-1', :lat, :lon, :kph, :kph,"
+                       " :heading, CAST(:gyro AS jsonb))"), values)
+    track = client.get("/api/app/sessions/78/track", headers=bearer("sub-a")).json()
+    rows = {r[0]: dict(zip(track["columns"], r)) for r in track["rows"]}
+    assert 3.0 not in rows  # no fix
+    assert rows[1.0]["lat_g"] == round(50 / 3.6 * math.radians(10) / 9.80665, 2)  # 0.25 g right
+    assert rows[2.0]["lat_g"] == round(46.4 / 3.6 * math.radians(20) / 9.80665, 2)
+    assert rows[5.0]["lat_g"] == -round(50 / 3.6 * math.radians(15) / 9.80665, 2)  # left
+    assert rows[2.0]["lon_g"] == round((42.8 - 50) / 3.6 / 2 / 9.80665, 2)
+    assert rows[4.0]["lon_g"] == round((50 - 42.8) / 3.6 / 2 / 9.80665, 2)  # its neighbour 3 had no fix
+    assert rows[0.0]["lon_g"] is None and rows[0.0]["lat_g"] == 0.0

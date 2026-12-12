@@ -1,3 +1,4 @@
+import math
 from datetime import UTC, datetime, timedelta
 
 from app.metrics import haversine_km, one_line, processing, summarise
@@ -45,6 +46,7 @@ def test_a_short_drive():
     assert m["events"]["hard_acceleration"] == 0  # +10 km/h per second is 0.28 g
     # 50 km/h at 30 deg/s is 0.74 g lateral
     assert m["events"]["sharp_cornering"] == 1 and abs(m["peaks_g"]["lateral"] - 13.889 * 0.5236 / 9.80665) < 1e-3
+    assert m["peaks_g"]["lateral_right"] is None and m["peaks_g"]["lateral_left"] is None  # no headings: no sign
     assert m["temperatures_c"]["coolant"] == {"start": 70.0, "max": 83.0, "end": 83.0}
     assert m["temperatures_c"]["oil"] is None
     assert m["quality"]["frames_used"] == 19 and m["quality"]["intervals_without_gps"] == 5
@@ -90,3 +92,20 @@ def test_processing_lags_per_frame_and_time_to_summary():
     assert processing(rows, ended_at=None, first_summary_at=ended)["summary_after_end_s"] is None
     assert processing([{"frame_base_us": 1, "received_at": None, "written_at": None}],
                       ended_at=ended, first_summary_at=ended) is None
+
+
+def test_left_and_right_peaks_when_gps_headings_set_the_sign():
+    # 60 km/h; right turns at 12 deg/s, one left at -20 deg/s (+ = compass heading increasing);
+    # the dongle is mounted upside down, so a right turn reads +z
+    turns = [0, 12, 12, 0, 0, -20, 0, 0, 12, 0] * 3  # 12 turning seconds: enough to check the axis
+    rows, heading = [], 90.0
+    for i, w in enumerate(turns):
+        heading = (heading + w) % 360
+        rows.append(row(i, 60.0, lat=42.0, lon=-83.0, gps_fixes=1, gps_speed_kph=60.0, heading_deg=heading,
+                        gyro_mean={"x": 0.0, "y": 0.0, "z": float(w)}))
+    m = summarise(rows)
+    lat = lambda w: 60 / 3.6 * math.radians(w) / 9.80665  # noqa: E731
+    assert m["peaks_g"]["lateral_right"] == round(lat(12), 3)
+    assert m["peaks_g"]["lateral_left"] == round(lat(20), 3)
+    assert m["peaks_g"]["lateral"] == round(lat(20), 3)
+    assert m["events"]["sharp_cornering"] == 3  # the three lefts (0.59 g); the rights are 0.36 g

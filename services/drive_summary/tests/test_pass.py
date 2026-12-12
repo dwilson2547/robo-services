@@ -31,13 +31,13 @@ def test_pass_summarises_settled_sessions_once_and_again_when_frames_arrive():
         c.execute("CREATE TABLE telemetry.vs_pass (t timestamptz, source_session text, device_id text, frame_base_us bigint,"
                   " speed_kph float, rpm float, brake_on bool, brake_kpa float, gear float, prndl text, odometer_km float,"
                   " coolant_c float, oil_temp_c float, throttle_pct float, steering_deg float, lat float, lon float,"
-                  " gps_speed_kph float, gps_fixes int, gyro_mean jsonb, imu_filled_in_frame int, complete bool,"
+                  " gps_speed_kph float, heading_deg float, gps_fixes int, gyro_mean jsonb, imu_filled_in_frame int, complete bool,"
                   " received_at timestamptz, written_at timestamptz)")
         for i in range(3):
             t = now - timedelta(minutes=6) + timedelta(seconds=i)
             # frame i ends at t + 1 s, reaches kreceiver 2 s later and is written 0.5 s after that
             c.execute("INSERT INTO telemetry.vs_pass VALUES (%s, 'done', 'p', %s, 20, 900, false, 0, 1, 'D', 5, 80, null, 10, 0,"
-                      " 42, -83, 20, 1, %s, 0, true, %s, %s)",
+                      " 42, -83, 20, 90, 1, %s, 0, true, %s, %s)",
                       (t, int(t.timestamp() * 1e6), Json({"x": 0, "y": 0, "z": 0}), t + timedelta(seconds=3),
                        t + timedelta(seconds=3.5)))
 

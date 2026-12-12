@@ -164,7 +164,7 @@ exposes it as `GET /api/sessions/{device}/{session}/summary` and
 | engine | max RPM, time above 4000 RPM, mean RPM while moving |
 | gears | time in each `gear` value while `prndl` says Drive, time in P / R / N; number of shifts (needs a `prndl` role, drive 1 findings) |
 | brakes | brake applications (rising edges of `brake_on`), maximum `brake_kpa` |
-| hard events | hard braking / hard acceleration: longitudinal acceleration from the change in CAN speed between intervals, beyond −0.35 g / +0.30 g. Sharp cornering: lateral acceleration = speed × yaw rate (gyro), beyond 0.40 g (drive 1 findings: the IMU's linear acceleration is not reliable for this). Thresholds are ⚠ starting values, to tune on real drives |
+| hard events | hard braking / hard acceleration: longitudinal acceleration from the change in CAN speed between intervals, beyond −0.35 g / +0.30 g. Sharp cornering: lateral acceleration = speed × yaw rate (gyro), beyond 0.40 g (drive 1 findings: the IMU's linear acceleration is not reliable for this). Since metrics version 4 (2026-12-11) the yaw rate is the gyro's component about the drive's turning axis, signed by the GPS heading, giving left and right peaks (`services/drive_summary/app/gforce.py`). Thresholds are ⚠ starting values, to tune on real drives |
 | temperatures | coolant and oil: start, max, end |
 | data quality | completeness %, frames short, IMU points filled, intervals without a GPS fix, roles unavailable for this vehicle |
 
@@ -258,7 +258,9 @@ schema.
    `GET /api/app/sessions/{id}/track` serves the route from vehicle_state; the History
    detail draws it with MapLibre 11.13.5 on OpenStreetMap tiles, coloured by speed band
    (<20 / 20–40 / 40–55 / 55+ mph), split at GPS gaps over 5 s. Verified on the phone
-   by the user with drive 1 (752 points).
+   by the user with drive 1 (752 points). Since 2026-12-11 the route also carries `lon_g` and
+   `lat_g` per point (the summary's longitudinal and signed lateral g, from the same
+   `gforce.py`) for the app's G-force view.
 
 ## Later
 

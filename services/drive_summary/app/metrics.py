@@ -5,8 +5,8 @@ adjusted by "Drive 1 findings"). Pure: rows in, metrics dict out.
   GPS drift adds nothing) is the headline; CAN (speed x time) and the odometer are
   reported beside it.
 - Longitudinal acceleration from the CAN speed (central difference); lateral as
-  speed x yaw rate (the gyro's rotation rate, mostly yaw in a car). The IMU's linear
-  acceleration is not used: it tracks the car poorly (BNO085 fusion).
+  speed x signed yaw rate (gforce.py, shared with the registry's route map). The IMU's
+  linear acceleration is not used: it fades to about zero within 2-3 s of sustained g.
 - An event is a run of consecutive intervals beyond its threshold, counted once.
 """
 
@@ -16,11 +16,12 @@ import math
 from datetime import datetime
 from typing import Any
 
-VERSION = 3  # 2: GPS distance only while moving (parked GPS drift added ~50 m in 40 s); 3: processing
+from .gforce import g_forces
+
+VERSION = 4  # 2: GPS distance only while moving (parked GPS drift added ~50 m in 40 s); 3: processing;
+#             4: lateral about the drive's yaw axis, signed: peaks_g lateral_left / lateral_right
 FRAME_S = 1.0  # the phone's frames are 1 s long
-G = 9.80665
 MOVING_KPH = 1.0
-LATERAL_MIN_KPH = 10.0
 GPS_GAP_S = 5.0
 GPS_MOVING_KPH = 3.0
 THRESHOLDS_G = {"hard_braking": -0.35, "hard_acceleration": 0.30, "sharp_cornering": 0.40}
@@ -77,21 +78,9 @@ def summarise(rows: list[dict[str, Any]], *, frames_received: int | None = None,
     can_km = sum(s * interval / 3600 for s in speed if s is not None)
     odo = [r.get("odometer_km") for r in rows if r.get("odometer_km") is not None]
 
-    # longitudinal acceleration from CAN speed, only across contiguous intervals
-    lon_g: list[float | None] = [None] * n
-    for i in range(1, n - 1):
-        if speed[i - 1] is None or speed[i + 1] is None:
-            continue
-        if abs(ts[i + 1] - ts[i - 1] - 2 * interval) > interval / 2:
-            continue
-        lon_g[i] = (speed[i + 1] - speed[i - 1]) / 3.6 / (2 * interval) / G
-    # lateral acceleration: speed x rotation rate
-    lat_g: list[float | None] = [None] * n
-    for i, r in enumerate(rows):
-        gyro = r.get("gyro_mean")
-        if gyro and speed[i] is not None and speed[i] >= LATERAL_MIN_KPH:
-            rate = math.radians(math.sqrt(sum(gyro[a] ** 2 for a in ("x", "y", "z"))))
-            lat_g[i] = speed[i] / 3.6 * rate / G
+    # longitudinal from CAN speed; lateral = speed x yaw rate (+ right, - left when signed)
+    gf = g_forces(rows)
+    lon_g, lat_g = gf.longitudinal, gf.lateral
 
     # selector and gears
     selector: dict[str, float] = {}
@@ -120,6 +109,7 @@ def summarise(rows: list[dict[str, Any]], *, frames_received: int | None = None,
     moving_rpm = [p for p, m in zip(rpm, moving) if m and p is not None]
     lon_vals = [g for g in lon_g if g is not None]
     lat_vals = [g for g in lat_g if g is not None]
+    lat_abs = [abs(g) for g in lat_vals]
     gps_speeds = [r["gps_speed_kph"] for r in rows if r.get("gps_speed_kph") is not None]
     frames_used = len({r["frame_base_us"] for r in rows})
 
@@ -157,13 +147,16 @@ def summarise(rows: list[dict[str, Any]], *, frames_received: int | None = None,
         "events": {
             "hard_braking": _runs([g is not None and g <= THRESHOLDS_G["hard_braking"] for g in lon_g]),
             "hard_acceleration": _runs([g is not None and g >= THRESHOLDS_G["hard_acceleration"] for g in lon_g]),
-            "sharp_cornering": _runs([g is not None and g >= THRESHOLDS_G["sharp_cornering"] for g in lat_g]),
+            "sharp_cornering": _runs([g is not None and abs(g) >= THRESHOLDS_G["sharp_cornering"] for g in lat_g]),
             "thresholds_g": THRESHOLDS_G,
         },
         "peaks_g": {
             "braking": _r(min(lon_vals, default=None)),
             "acceleration": _r(max(lon_vals, default=None)),
-            "lateral": _r(max(lat_vals, default=None)),
+            "lateral": _r(max(lat_abs, default=None)),
+            # null when the drive's GPS headings can't tell left from right
+            "lateral_right": _r(max(0.0, max(lat_vals))) if gf.signed and lat_vals else None,
+            "lateral_left": _r(max(0.0, -min(lat_vals))) if gf.signed and lat_vals else None,
         },
         "temperatures_c": {
             "coolant": _span([r.get("coolant_c") for r in rows]),

@@ -46,18 +46,23 @@ def derive_state(
     return SessionState("open", pct)
 
 
-TRACK_COLUMNS = ["s", "lat", "lon", "speed_kph", "rpm", "throttle_pct", "brake_on", "gear", "prndl", "brake_kpa"]
+TRACK_COLUMNS = ["s", "lat", "lon", "speed_kph", "rpm", "throttle_pct", "brake_on", "gear", "prndl", "brake_kpa",
+                 "lon_g", "lat_g"]
 
 
 def fetch_track(database_url: str, source_session: str, device_id: str) -> list[list]:
     """A session's route from Timescale vehicle_state, one row per interval with a GPS
     fix, in TRACK_COLUMNS order: seconds from the first row, lat, lon, speed (CAN, else
-    GPS) and the vehicle's role columns (null where its DBC maps nothing)."""
+    GPS), the vehicle's role columns (null where its DBC maps nothing), and g (gforce.py:
+    lon_g + speeding up, lat_g + turning right; lat_g null when the drive's GPS headings
+    can't tell left from right)."""
     import psycopg2
 
+    from app.services.gforce import g_forces
+
     query = """
-        SELECT extract(epoch FROM t - min(t) OVER ()) AS s, lat, lon, coalesce(speed_kph, gps_speed_kph),
-               rpm, throttle_pct, brake_on, gear, prndl, brake_kpa
+        SELECT extract(epoch FROM t - min(t) OVER ()) AS s, lat, lon, speed_kph, gps_speed_kph,
+               rpm, throttle_pct, brake_on, gear, prndl, brake_kpa, heading_deg, gyro_mean
         FROM telemetry.vehicle_state
         WHERE source_session = %s AND device_id = %s
         ORDER BY t
@@ -66,12 +71,24 @@ def fetch_track(database_url: str, source_session: str, device_id: str) -> list[
         cur.execute(query, (source_session, device_id))
         rows = cur.fetchall()
 
+    # g over every row, fix or not: a row's neighbours set its longitudinal g
+    g = g_forces([
+        {"t": float(s), "speed_kph": kph, "gps_speed_kph": gps_kph, "heading_deg": heading, "gyro_mean": gyro}
+        for s, _, _, kph, gps_kph, *_, heading, gyro in rows
+    ])
+    lateral = g.lateral if g.signed else [None] * len(rows)
+
     def r1(x):
         return None if x is None else round(float(x), 1)
 
+    def r2(x):
+        return None if x is None else round(float(x), 2)
+
     return [
-        [round(float(s), 1), lat, lon, r1(kph), r1(rpm), r1(throttle), brake, r1(gear), prndl, r1(brake_kpa)]
-        for s, lat, lon, kph, rpm, throttle, brake, gear, prndl, brake_kpa in rows
+        [round(float(s), 1), lat, lon, r1(kph if kph is not None else gps_kph), r1(rpm), r1(throttle), brake, r1(gear),
+         prndl, r1(brake_kpa), r2(lon_g), r2(lat_g)]
+        for (s, lat, lon, kph, gps_kph, rpm, throttle, brake, gear, prndl, brake_kpa, _, _), lon_g, lat_g
+        in zip(rows, g.longitudinal, lateral)
         if lat is not None and lon is not None
     ]
 
