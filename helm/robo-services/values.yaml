@@ -154,7 +154,7 @@ driveSummary:
   image:
     repository: dwilson2547/robo-services-drive-summary
     pullPolicy: IfNotPresent
-    tag: 20261103-v3
+    tag: 20261211-gforce-v1
   timescale:
     host: timescaledb.timescaledb.svc.cluster.local
     port: 5432
@@ -420,7 +420,7 @@ registry:
   image:
     repository: dwilson2547/robo-services-registry
     pullPolicy: IfNotPresent
-    tag: 20261205-version-pickers-v1
+    tag: 20261211-gforce-v1
   # Name of a k8s Secret in the robo-services namespace with keys DB_USER and DB_PASSWORD.
   # Create manually:
   #   kubectl create secret generic registry-credentials \
