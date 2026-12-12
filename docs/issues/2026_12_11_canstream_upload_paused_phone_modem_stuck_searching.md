@@ -55,6 +55,29 @@ validation, or stops being blocked for the app, and restarts the backoff at 5 s.
 outage the cellular network was torn down (netId 115 at 12:15:41) and a new one came up
 (netId 120 at 12:22:32.9), which is the `onAvailable` case.
 
+**Checked on the phone, 2026-12-11 21:30–21:41 EST** (registry session 69834, GPS-only
+trip on 0.6.1). CANStream's own network was cut for 5 min with
+`cmd connectivity set-package-networking-enabled false com.robo.phonegateway` (firewall
+chain OEM_DENY_3; Wi-Fi stayed up), then restored.
+- The first connect attempt started 10 ms after the restore. Phone logcat shows networking
+  enabled at 21:35:59.514 and the upload-token keystore signing, which every attempt does,
+  at 21:35:59.524.
+- The first queued frame reached the registry about 1 s after the restore (host and
+  cluster clocks), and the 225 queued frames all arrived within about a second.
+- Nothing else about the network changed, so this was the blocked-status path, and
+  OEM_DENY_3 does trigger it.
+- The old retry schedule would have fired at about 21:36:06 anyway. That is an estimate
+  from the spacing of earlier attempts. So this run proves the wake-up works but saved
+  little time.
+- The new-network (`onAvailable`) path, which this outage needed, has not been tested on
+  the phone yet.
+
+Same run, a separate behaviour that 0.6.1 does not change: for the first ~97 s of the cut,
+the app still treated the old connection as up (keepalive 60 s). The client refused the 82
+frames from that time (`frames_not_sent: 82`). The cause is probably Paho's in-flight limit
+(⚠ unverified). The frame log kept them, and the catch-up worker sent all 82 two minutes
+after Stop, giving 429/429.
+
 ## If the modem sticks again
 
 It is a modem/network state (5G SA losing a cell and not recovering), seen once here.
