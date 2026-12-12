@@ -30,6 +30,69 @@ def drive():
     return rows
 
 
+def test_corners_with_entry_exit_apex_direction_and_heading_change():
+    # 60 km/h; a 6 s right turn at 12 deg/s (0.36 g), a 4 s left at 15 deg/s (0.45 g) with the
+    # speed dipping through it, then a 1 s left flick at 20 deg/s (0.59 g): two corners, the
+    # flick dropped by the duration guard. Headings follow the turns exactly, so the drive signs.
+    turns = [0] * 3 + [12] * 6 + [0] * 3 + [-15] * 4 + [0] * 3 + [-20] + [0] * 2
+    speeds = [60.0] * 12 + [60.0, 55.0, 45.0, 50.0] + [60.0] * 6
+    rows, heading = [], 90.0
+    for i, w in enumerate(turns):
+        heading = (heading + w) % 360
+        rows.append(row(i, speeds[i], lat=42.0, lon=-83.0, gps_fixes=1, gps_speed_kph=60.0,
+                        heading_deg=heading, gyro_mean={"x": 0.0, "y": 0.0, "z": float(w)}))
+    m = summarise(rows)
+    lat = lambda w: round(60 / 3.6 * math.radians(abs(w)) / 9.80665, 3)  # noqa: E731
+    assert len(m["corners"]) == 2
+    right, left = m["corners"]
+    assert right["direction"] == "right" and right["peak_lat_g"] == lat(12)
+    assert right["entry_speed_kph"] == 60.0 and right["exit_speed_kph"] == 60.0
+    assert right["apex_speed_kph"] == 60.0 and right["heading_change_deg"] == 60.0  # 6 turns, 5 heading deltas
+    assert right["duration_s"] == 6.0 and right["start"] == rows[3]["t"].isoformat()
+    assert right["lat"] == 42.0 and right["lon"] == -83.0
+    assert left["direction"] == "left" and left["peak_lat_g"] == lat(15)
+    assert left["heading_change_deg"] == -45.0 and left["duration_s"] == 4.0
+    assert left["entry_speed_kph"] == 60.0 and left["exit_speed_kph"] == 50.0
+    assert left["apex_speed_kph"] == 45.0
+    # the 1 s flick above threshold is not a corner
+    assert all(c["start"] != rows[19]["t"].isoformat() for c in m["corners"])
+    # the yaw fit is kept so corners can be compared across drives
+    assert m["quality"]["lateral_signed"] is True
+    assert m["quality"]["yaw_axis"] == [0.0, 0.0, 1.0]
+
+
+def test_corners_without_headings_have_no_direction_but_are_kept():
+    # same turns, no GPS at all: the sign is unknown, so no direction and no heading guard,
+    # but the corners are real and stay (duration guard only)
+    turns = [0] * 3 + [12] * 6 + [0] * 3 + [-15] * 4 + [0] * 3 + [-20] + [0] * 2
+    rows = [row(i, 60.0, lat=42.0, lon=-83.0, gyro_mean={"x": 0.0, "y": 0.0, "z": float(w)})
+            for i, w in enumerate(turns)]
+    m = summarise(rows)
+    assert len(m["corners"]) == 2
+    assert all(c["direction"] is None and c["heading_change_deg"] is None for c in m["corners"])
+    assert m["corners"][0]["peak_lat_g"] == round(60 / 3.6 * math.radians(12) / 9.80665, 3)
+    assert m["quality"]["lateral_signed"] is False and m["quality"]["yaw_axis"] == [0.0, 0.0, 1.0]
+
+
+def test_a_turn_the_gps_heading_does_not_show_is_not_a_corner():
+    # gyro above the corner threshold for 3 s, but the heading never turns: guard drops it
+    rows = [row(i, 60.0, lat=42.0, lon=-83.0, gps_fixes=1, gps_speed_kph=60.0, heading_deg=90.0,
+                gyro_mean={"x": 0.0, "y": 0.0, "z": 12.0 if 3 <= i <= 5 else 0.0}) for i in range(8)]
+    m = summarise(rows)
+    assert m["corners"] == []
+    assert m["peaks_g"]["lateral"] == round(60 / 3.6 * math.radians(12) / 9.80665, 3)  # the g was real
+
+
+def test_braking_events_carry_speeds_location_and_peak():
+    m = summarise(drive(), frames_received=19, completeness_pct=100.0)
+    # 50 -> 10 km/h over the two intervals j=10,11: one event, entry 30 exit 10, peak -0.57 g
+    assert len(m["braking_events"]) == 1
+    b = m["braking_events"][0]
+    assert b["start"] == drive()[15]["t"].isoformat() and b["duration_s"] == 2.0
+    assert b["entry_speed_kph"] == 30.0 and b["exit_speed_kph"] == 10.0
+    assert b["peak_lon_g"] < -0.35 and b["lat"] == 42.001 and b["lon"] == -83.0
+
+
 def test_a_short_drive():
     m = summarise(drive(), frames_received=19, completeness_pct=100.0)
     assert m["duration_s"] == 19.0 and m["moving_s"] == 11.0 and m["stops"] == 1
@@ -46,6 +109,8 @@ def test_a_short_drive():
     assert m["events"]["hard_acceleration"] == 0  # +10 km/h per second is 0.28 g
     # 50 km/h at 30 deg/s is 0.74 g lateral
     assert m["events"]["sharp_cornering"] == 1 and abs(m["peaks_g"]["lateral"] - 13.889 * 0.5236 / 9.80665) < 1e-3
+    # that corner runs one interval only: it counts as an event, but is too short for the corner list
+    assert m["corners"] == []
     assert m["peaks_g"]["lateral_right"] is None and m["peaks_g"]["lateral_left"] is None  # no headings: no sign
     assert m["temperatures_c"]["coolant"] == {"start": 70.0, "max": 83.0, "end": 83.0}
     assert m["temperatures_c"]["oil"] is None

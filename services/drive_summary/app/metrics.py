@@ -8,6 +8,12 @@ adjusted by "Drive 1 findings"). Pure: rows in, metrics dict out.
   speed x signed yaw rate (gforce.py, shared with the registry's route map). The IMU's
   linear acceleration is not used: it fades to about zero within 2-3 s of sustained g.
 - An event is a run of consecutive intervals beyond its threshold, counted once.
+- Corners and hard-braking runs are emitted with their location, speeds and peak g, not
+  just counted (plan docs/plans/2026-12-12-corner-and-lap-metrics.md). The corner guards
+  were calibrated on the 48 drives in vehicle_state at the time: 0.15 g with a 2 s floor
+  and 5 deg of heading change gives 6 corners per drive at the median, each 4 s and
+  43 deg of turn; without the guards the same threshold finds up to 300 runs of noise
+  (single bumps, parking twirls) on one drive.
 """
 
 from __future__ import annotations
@@ -18,14 +24,18 @@ from typing import Any
 
 from .gforce import g_forces
 
-VERSION = 5  # 2: GPS distance only while moving (parked GPS drift added ~50 m in 40 s); 3: processing;
+VERSION = 6  # 2: GPS distance only while moving (parked GPS drift added ~50 m in 40 s); 3: processing;
 #             4: lateral about the drive's yaw axis, signed: peaks_g lateral_left / lateral_right;
-#             5: the axis check allows a phone GPS heading 1-3 s late (4 dropped lateral on 9 such drives)
+#             5: the axis check allows a phone GPS heading 1-3 s late (4 dropped lateral on 9 such drives);
+#             6: corners and hard-braking runs with locations and speeds; the yaw fit kept in quality
 FRAME_S = 1.0  # the phone's frames are 1 s long
 MOVING_KPH = 1.0
 GPS_GAP_S = 5.0
 GPS_MOVING_KPH = 3.0
 THRESHOLDS_G = {"hard_braking": -0.35, "hard_acceleration": 0.30, "sharp_cornering": 0.40}
+CORNER_LAT_G = 0.15  # below the event threshold: corner detection wants every real corner, street or track
+CORNER_MIN_S = 2.0  # a one-interval run is a bump or a glitch, not a corner
+CORNER_MIN_HEADING_DEG = 5.0  # the GPS heading must agree the car turned (None without GPS: not checked)
 HIGH_RPM = 4000.0
 ROLE_COLUMNS = ("speed_kph", "rpm", "throttle_pct", "brake_on", "brake_kpa", "gear", "steering_deg",
                 "odometer_km", "coolant_c", "oil_temp_c", "prndl")
@@ -44,6 +54,85 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 def _runs(flags: list[bool]) -> int:
     return sum(1 for i, f in enumerate(flags) if f and (i == 0 or not flags[i - 1]))
+
+
+def _runs_of(flags: list[bool]) -> list[tuple[int, int]]:
+    """(first, last) row index of each run of consecutive True flags."""
+    out, start = [], None
+    for i, f in enumerate(flags):
+        if f and start is None:
+            start = i
+        elif not f and start is not None:
+            out.append((start, i - 1))
+            start = None
+    if start is not None:
+        out.append((start, len(flags) - 1))
+    return out
+
+
+def _heading_change(rows: list[dict[str, Any]], i0: int, i1: int) -> float | None:
+    """Net heading change over rows i0..i1, deg, + = clockwise. None when no row has a heading."""
+    total, prev = 0.0, None
+    for i in range(i0, i1 + 1):
+        h = rows[i].get("heading_deg")
+        if h is None:
+            continue
+        if prev is not None:
+            total += (h - prev + 180.0) % 360.0 - 180.0
+        prev = h
+    return total if prev is not None else None
+
+
+def _speed(r: dict[str, Any]) -> float | None:
+    """CAN speed, GPS speed when the vehicle has no speed signal."""
+    return r.get("speed_kph") if r.get("speed_kph") is not None else r.get("gps_speed_kph")
+
+
+def _corners(rows: list[dict[str, Any]], lat: list[float | None], interval: float,
+             signed: bool) -> list[dict[str, Any]]:
+    corners = []
+    for i0, i1 in _runs_of([g is not None and abs(g) >= CORNER_LAT_G for g in lat]):
+        duration = (rows[i1]["t"] - rows[i0]["t"]).total_seconds() + interval
+        heading = _heading_change(rows, i0, i1)
+        if duration < CORNER_MIN_S or (heading is not None and abs(heading) < CORNER_MIN_HEADING_DEG):
+            continue
+        run = lat[i0:i1 + 1]
+        peak = max(run, key=lambda g: abs(g))  # type: ignore[arg-type]
+        speeds = [s for s in map(_speed, rows[i0:i1 + 1]) if s is not None]
+        mid = rows[(i0 + i1) // 2]
+        corners.append({
+            "start": rows[i0]["t"].isoformat(),
+            "end": rows[i1]["t"].isoformat(),
+            "direction": ("right" if peak > 0 else "left") if signed else None,
+            "entry_speed_kph": _r(_speed(rows[i0]), 1),
+            "exit_speed_kph": _r(_speed(rows[i1]), 1),
+            "apex_speed_kph": _r(min(speeds), 1) if speeds else None,
+            "peak_lat_g": _r(abs(peak)),  # magnitude; direction carries the sign
+            "heading_change_deg": _r(heading, 1),
+            "lat": _r(mid.get("lat"), 6),
+            "lon": _r(mid.get("lon"), 6),
+            "duration_s": _r(duration, 1),
+        })
+    return corners
+
+
+def _braking_events(rows: list[dict[str, Any]], lon: list[float | None],
+                    interval: float) -> list[dict[str, Any]]:
+    events = []
+    for i0, i1 in _runs_of([g is not None and g <= THRESHOLDS_G["hard_braking"] for g in lon]):
+        duration = (rows[i1]["t"] - rows[i0]["t"]).total_seconds() + interval
+        mid = rows[(i0 + i1) // 2]
+        events.append({
+            "start": rows[i0]["t"].isoformat(),
+            "end": rows[i1]["t"].isoformat(),
+            "entry_speed_kph": _r(_speed(rows[i0]), 1),
+            "exit_speed_kph": _r(_speed(rows[i1]), 1),
+            "peak_lon_g": _r(min(lon[i0:i1 + 1])),  # type: ignore[type-arg,arg-type]
+            "lat": _r(mid.get("lat"), 6),
+            "lon": _r(mid.get("lon"), 6),
+            "duration_s": _r(duration, 1),
+        })
+    return events
 
 
 def _span(values: list[float]) -> dict[str, float | None] | None:
@@ -151,6 +240,8 @@ def summarise(rows: list[dict[str, Any]], *, frames_received: int | None = None,
             "sharp_cornering": _runs([g is not None and abs(g) >= THRESHOLDS_G["sharp_cornering"] for g in lat_g]),
             "thresholds_g": THRESHOLDS_G,
         },
+        "corners": _corners(rows, lat_g, interval, gf.signed),
+        "braking_events": _braking_events(rows, lon_g, interval),
         "peaks_g": {
             "braking": _r(min(lon_vals, default=None)),
             "acceleration": _r(max(lon_vals, default=None)),
@@ -171,6 +262,10 @@ def summarise(rows: list[dict[str, Any]], *, frames_received: int | None = None,
             "intervals_without_gps": sum(1 for r in rows if not r.get("gps_fixes")),
             "imu_points_filled": sum({r["frame_base_us"]: r.get("imu_filled_in_frame") or 0 for r in rows}.values()),
             "roles_unavailable": [c for c in ROLE_COLUMNS if all(r.get(c) is None for r in rows)],
+            # the drive's yaw fit (gforce.py): its sign is arbitrary per drive, so it is kept here
+            # for corner directions to be compared across drives
+            "lateral_signed": gf.signed,
+            "yaw_axis": [_r(a, 4) for a in gf.yaw_axis] if gf.yaw_axis is not None else None,
         },
     }
 
@@ -223,5 +318,6 @@ def one_line(source_session: str, m: dict[str, Any]) -> str:
         f"moving {m['moving_s']:.0f}s at avg {s['avg_moving']} km/h, max {s['max_can']} km/h, "
         f"{m['stops']} stops, {m['brakes']['applications']} brake applications, {m['shifts']} shifts, "
         f"events {m['events']['hard_braking']}/{m['events']['hard_acceleration']}/{m['events']['sharp_cornering']} "
-        f"(brake/accel/corner), quality {m['quality']['frames_used']}/{m['quality']['frames_received']} frames"
+        f"(brake/accel/corner), {len(m['corners'])} corners, "
+        f"quality {m['quality']['frames_used']}/{m['quality']['frames_received']} frames"
     )

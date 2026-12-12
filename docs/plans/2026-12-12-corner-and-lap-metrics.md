@@ -1,6 +1,10 @@
 # Corner metrics: the bridge from drive summaries to racing analytics
 
-Status: **proposed** (2026-12-12). Nothing here is built. It sits on the drive-summary metrics
+Status: **proposed** (2026-12-12). **Steps 1 and 2 are built** (2026-12-12, metrics v6: `corners`
+and `braking_events` in the summary, the yaw fit kept in `quality`). Calibrated on the 48 drives
+then in vehicle_state: 0.15 g with the 2 s / 5° guards gives 364 corners, median 5 per drive; corner
+direction agrees the GPS heading on 357 of 362 signed corners (the 5 disagreements are the known
+1–3 s phone-heading lag). Nothing else here is built. It sits on the drive-summary metrics
 version 5 (`services/drive_summary/app/metrics.py`), the g-force work of 2026-12-11
 (`docs/notes/bno085-linear-accel-fades-on-sustained-g-use-speed-x-signed-.md`) and the phone's
 G-force route view (CANStream 0.7.0). Long-term intent: `pipelines.md` (the metrics tiers) and the
