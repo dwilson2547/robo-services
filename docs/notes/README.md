@@ -1,6 +1,7 @@
 # Notes index
 
 - [apache-iggy 0.8 consumers go silent after an Iggy server restart](apache-iggy-0-8-consumers-go-silent-after-an-iggy-server-res.md) — After the Iggy server restarts, an apache-iggy 0.8 Python consumer-group client reconnects but never rejoins … `iggy,gotcha,consumer-group`
+- [BNO085 linear accel fades on sustained g; use speed x signed yaw for lateral](bno085-linear-accel-fades-on-sustained-g-use-speed-x-signed-.md) — Checked 2026-12-11 on two Impala drives (sessions 1797009005959, 1796837396340; vehicle_state 1 s rows). `imu,bno085,g-force,drive-summary,canstream`
 - [mosquitto-go-auth (iegomez image) with an anonymous LAN listener plus an authenticated TLS listener](mosquitto-go-auth-anonymous-lan-listener-plus-authenticated-tls-listener.md) — Verified by running iegomez/mosquitto-go-auth:3.0.0-mosquitto_2.0.18 locally with a real token round trip. `mqtt,auth,mosquitto,mosquitto-go-auth`
 - [Parquet archive vs Iggy size per record, and what better encoding buys (measured 2026-12-08)](parquet-archive-vs-iggy-size-per-record-and-what-better-enco.md) — Measured 2026-12-08 with a read-only Job over the race-logger bucket (prefix raw-telemetry/) and prod Iggy to… `iggy,parquet,archive,retention,storage`
 - [Rust stateless iggy consumer pattern (can-decode-rs experiment)](rust-stateless-iggy-consumer-pattern-can-decode-rs-experimen.md) — services/can_decode_rs is the first Rust streaming app: a stateless shadow of the Python can_decode. `rust,iggy,streaming,can-decode,offsets`
