@@ -154,7 +154,7 @@ driveSummary:
   image:
     repository: dwilson2547/robo-services-drive-summary
     pullPolicy: IfNotPresent
-    tag: 20261211-gforce-v2
+    tag: 20261212-corners-v1
   timescale:
     host: timescaledb.timescaledb.svc.cluster.local
     port: 5432
