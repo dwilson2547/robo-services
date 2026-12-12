@@ -12,3 +12,4 @@ Checked 2026-12-11 on two Impala drives (sessions 1797009005959, 1796837396340; 
 - The drive summary's speed x |gyro| reads only +0.01-0.02 g on straights (pitch and roll are 1-4 % of gyro energy). Peaks and event counts match the signed method; what it lacks is left vs right.
 - Longitudinal g from CAN speed reads about 5 % above the GPS-speed derivative (slope 0.945-0.949), matching the speedometer over-read found on drive 1.
 - On this car the dongle's z axis is within about 6 deg of vertical.
+- The GPS heading's timing depends on the receiver. The phone's own location reports a turn 1-3 s after the gyro sees it: correlation 0.5-0.73 at the best lag on the 2026-11 drives, and under 0.5 at lag 0. The dongle's MAX-M10S matches at lag 0 (0.97-1.0). Any check of the gyro against the heading has to try lags. Metrics version 4 didn't, and dropped lateral on 9 of 48 drives until version 5 (2026-12-11, gforce.py HEADING_LAGS_S).
