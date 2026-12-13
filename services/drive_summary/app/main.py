@@ -24,6 +24,7 @@ LOG = logging.getLogger("drive-summary")
 ROW_COLUMNS = (
     "t", "frame_base_us", "speed_kph", "rpm", "brake_on", "brake_kpa", "gear", "prndl", "odometer_km",
     "coolant_c", "oil_temp_c", "throttle_pct", "steering_deg", "lat", "lon", "gps_speed_kph", "heading_deg", "gps_fixes",
+    "wheel_fl_kph", "wheel_fr_kph", "wheel_rl_kph", "wheel_rr_kph",
     "gyro_mean", "imu_filled_in_frame", "complete", "received_at", "written_at",
 )
 

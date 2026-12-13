@@ -28,11 +28,12 @@ from typing import Any
 
 from .gforce import g_forces
 
-VERSION = 7  # 2: GPS distance only while moving (parked GPS drift added ~50 m in 40 s); 3: processing;
+VERSION = 8  # 2: GPS distance only while moving (parked GPS drift added ~50 m in 40 s); 3: processing;
 #             4: lateral about the drive's yaw axis, signed: peaks_g lateral_left / lateral_right;
 #             5: the axis check allows a phone GPS heading 1-3 s late (4 dropped lateral on 9 such drives);
 #             6: corners and hard-braking runs with locations and speeds; the yaw fit kept in quality;
-#             7: wheel slip (front-minus-rear, and wheels against GPS) when the vehicle has wheel roles
+#             7: wheel slip (front-minus-rear, and wheels against GPS) when the vehicle has wheel roles;
+#             8: the summary's row query carries the wheel speeds (7's were computed without them)
 FRAME_S = 1.0  # the phone's frames are 1 s long
 MOVING_KPH = 1.0
 GPS_GAP_S = 5.0

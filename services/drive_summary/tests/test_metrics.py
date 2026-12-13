@@ -1,10 +1,18 @@
 import math
 from datetime import UTC, datetime, timedelta
 
-from app.metrics import haversine_km, one_line, processing, summarise
+from app.metrics import ROLE_COLUMNS, VERSION, haversine_km, one_line, processing, summarise
 
 T0 = datetime(2026, 11, 3, 22, 37, 25, tzinfo=UTC)
 BASE = 1_793_745_445_000_000
+
+
+def test_the_row_query_feeds_every_role_the_metrics_read():
+    # metrics 7 shipped without the wheel speeds in ROW_COLUMNS: every summary computed wheel_slip
+    # from rows that had none. Version 8 exists to recompute them; this keeps the two lists together.
+    from app.main import ROW_COLUMNS
+    assert set(ROLE_COLUMNS) <= set(ROW_COLUMNS)
+    assert VERSION >= 8
 
 
 def row(i, speed, **kw):
