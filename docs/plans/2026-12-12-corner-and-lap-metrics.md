@@ -1,13 +1,16 @@
 # Corner metrics: the bridge from drive summaries to racing analytics
 
-Status: **proposed** (2026-12-12). **Steps 1–3 are built** (2026-12-12/13, metrics 8: `corners`
-and `braking_events` in the summary with the yaw fit kept in `quality`, and the wheel-slip
-reference — the Impala's wheel-speed roles mapped in the registry, the columns in vehicle_state,
-front-minus-rear and wheels-vs-GPS in the summary and per braking event). Calibrated on the 48
-drives then in vehicle_state: 0.15 g with the 2 s / 5° guards gives 364 corners, median 5 per drive;
-corner direction agrees the GPS heading on 357 of 362 signed corners (the 5 disagreements are the
-known 1–3 s phone-heading lag). Nothing else here is built. It sits on the drive-summary metrics
-version 5 (`services/drive_summary/app/metrics.py`), the g-force work of 2026-12-11
+Status: **proposed** (2026-12-12). **Steps 1–4 are built** (2026-12-12/13, metrics 8: `corners`
+and `braking_events` in the summary with the yaw fit kept in `quality`, the wheel-slip reference
+(the Impala's wheel-speed roles mapped, the columns in vehicle_state, all its drives rerun'd from
+the archive), and the lap metrics under `/api/app` — lap list, delta-time and sectors from the
+session's rows snapped to its track's geometry, `services/registry/app/services/track_metrics.py`).
+Calibrated on the 48 drives then in vehicle_state: 0.15 g with the 2 s / 5° guards gives 364
+corners, median 5 per drive; corner direction agrees the GPS heading on 357 of 362 signed corners
+(the 5 disagreements are the known 1–3 s phone-heading lag). No drive has a track yet, so the lap
+metrics are verified on a synthetic square course (`test_track_metrics.py`); the phone-side
+rendering of laps is still to build when a track drive exists. It sits on the drive-summary
+metrics version 5 (`services/drive_summary/app/metrics.py`), the g-force work of 2026-12-11
 (`docs/notes/bno085-linear-accel-fades-on-sustained-g-use-speed-x-signed-.md`) and the phone's
 G-force route view (CANStream 0.7.0). Long-term intent: `pipelines.md` (the metrics tiers) and the
 race-logger plans.
