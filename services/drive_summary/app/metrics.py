@@ -14,6 +14,10 @@ adjusted by "Drive 1 findings"). Pure: rows in, metrics dict out.
   and 5 deg of heading change gives 6 corners per drive at the median, each 4 s and
   43 deg of turn; without the guards the same threshold finds up to 300 runs of noise
   (single bumps, parking twirls) on one drive.
+- Wheel slip (version 7), when the vehicle's DBC maps the wheel-speed roles: front
+  wheels against rear (the axle-pair differential: wheelspin / lockup) and the wheels
+  against GPS ground speed. Honest limit: rows are 1 s, wheel speeds 20.5 Hz native, so
+  sub-second lockup shows up damped; event detection, not measurement.
 """
 
 from __future__ import annotations
@@ -24,10 +28,11 @@ from typing import Any
 
 from .gforce import g_forces
 
-VERSION = 6  # 2: GPS distance only while moving (parked GPS drift added ~50 m in 40 s); 3: processing;
+VERSION = 7  # 2: GPS distance only while moving (parked GPS drift added ~50 m in 40 s); 3: processing;
 #             4: lateral about the drive's yaw axis, signed: peaks_g lateral_left / lateral_right;
 #             5: the axis check allows a phone GPS heading 1-3 s late (4 dropped lateral on 9 such drives);
-#             6: corners and hard-braking runs with locations and speeds; the yaw fit kept in quality
+#             6: corners and hard-braking runs with locations and speeds; the yaw fit kept in quality;
+#             7: wheel slip (front-minus-rear, and wheels against GPS) when the vehicle has wheel roles
 FRAME_S = 1.0  # the phone's frames are 1 s long
 MOVING_KPH = 1.0
 GPS_GAP_S = 5.0
@@ -37,8 +42,9 @@ CORNER_LAT_G = 0.15  # below the event threshold: corner detection wants every r
 CORNER_MIN_S = 2.0  # a one-interval run is a bump or a glitch, not a corner
 CORNER_MIN_HEADING_DEG = 5.0  # the GPS heading must agree the car turned (None without GPS: not checked)
 HIGH_RPM = 4000.0
+WHEELS = ("wheel_fl_kph", "wheel_fr_kph", "wheel_rl_kph", "wheel_rr_kph")
 ROLE_COLUMNS = ("speed_kph", "rpm", "throttle_pct", "brake_on", "brake_kpa", "gear", "steering_deg",
-                "odometer_km", "coolant_c", "oil_temp_c", "prndl")
+                "odometer_km", "coolant_c", "oil_temp_c", "prndl", *WHEELS)
 
 
 def _r(x: float | None, n: int = 3) -> float | None:
@@ -122,17 +128,60 @@ def _braking_events(rows: list[dict[str, Any]], lon: list[float | None],
     for i0, i1 in _runs_of([g is not None and g <= THRESHOLDS_G["hard_braking"] for g in lon]):
         duration = (rows[i1]["t"] - rows[i0]["t"]).total_seconds() + interval
         mid = rows[(i0 + i1) // 2]
+        diffs = [d for d in map(_front_minus_rear, rows[i0:i1 + 1]) if d is not None]
         events.append({
             "start": rows[i0]["t"].isoformat(),
             "end": rows[i1]["t"].isoformat(),
             "entry_speed_kph": _r(_speed(rows[i0]), 1),
             "exit_speed_kph": _r(_speed(rows[i1]), 1),
             "peak_lon_g": _r(min(lon[i0:i1 + 1])),  # type: ignore[type-arg,arg-type]
+            "max_front_minus_rear_kph": _r(max(diffs, key=lambda d: abs(d))) if diffs else None,
             "lat": _r(mid.get("lat"), 6),
             "lon": _r(mid.get("lon"), 6),
             "duration_s": _r(duration, 1),
         })
     return events
+
+
+def _front_minus_rear(r: dict[str, Any]) -> float | None:
+    """Mean front wheels minus mean rear, kph: + the fronts are turning faster (wheelspin on a
+    FWD car under power), - they are slower (a locking front). Across the axle pair, so the
+    speedometer's over-read cancels. None without both wheel pairs."""
+    front = [r[c] for c in WHEELS[:2] if r.get(c) is not None]
+    rear = [r[c] for c in WHEELS[2:] if r.get(c) is not None]
+    if not front or not rear:
+        return None
+    return sum(front) / len(front) - sum(rear) / len(rear)
+
+
+def _wheel_slip(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The drive's wheel-slip reference, or None when no row carries wheel speeds.
+
+    - front minus rear, the differential across the axle pair (wheelspin / lockup);
+    - the wheels against GPS ground speed while moving (the speedometer over-read, and slip
+      when all four wheels go together).
+    Each is the moment of largest magnitude, with when it was.
+    """
+    diff_best: tuple[float, Any] | None = None
+    gps_best: tuple[float, Any] | None = None
+    for r in rows:
+        diff = _front_minus_rear(r)
+        if diff is not None and (diff_best is None or abs(diff) > abs(diff_best[0])):
+            diff_best = (diff, r["t"])
+        wheels = [r.get(c) for c in WHEELS if r.get(c) is not None]
+        gps = r.get("gps_speed_kph")
+        if wheels and gps is not None and gps >= GPS_MOVING_KPH:
+            gap = sum(wheels) / len(wheels) - gps
+            if gps_best is None or abs(gap) > abs(gps_best[0]):
+                gps_best = (gap, r["t"])
+    if diff_best is None and gps_best is None:
+        return None
+    return {
+        "max_front_minus_rear_kph": _r(diff_best[0]) if diff_best else None,
+        "front_minus_rear_at": diff_best[1].isoformat() if diff_best else None,
+        "max_wheel_minus_gps_kph": _r(gps_best[0]) if gps_best else None,
+        "wheel_minus_gps_at": gps_best[1].isoformat() if gps_best else None,
+    }
 
 
 def _span(values: list[float]) -> dict[str, float | None] | None:
@@ -242,6 +291,7 @@ def summarise(rows: list[dict[str, Any]], *, frames_received: int | None = None,
         },
         "corners": _corners(rows, lat_g, interval, gf.signed),
         "braking_events": _braking_events(rows, lon_g, interval),
+        "wheel_slip": _wheel_slip(rows),
         "peaks_g": {
             "braking": _r(min(lon_vals, default=None)),
             "acceleration": _r(max(lon_vals, default=None)),

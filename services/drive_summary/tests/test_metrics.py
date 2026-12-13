@@ -83,6 +83,33 @@ def test_a_turn_the_gps_heading_does_not_show_is_not_a_corner():
     assert m["peaks_g"]["lateral"] == round(60 / 3.6 * math.radians(12) / 9.80665, 3)  # the g was real
 
 
+def test_wheel_slip_reference_and_braking_event_slip():
+    # the hard-braking drive, with the fronts locking 15 kph under the rears through the event
+    rows = drive()
+    for i in (15, 16):
+        rows[i].update({"wheel_fl_kph": rows[i]["speed_kph"] - 15.0, "wheel_fr_kph": rows[i]["speed_kph"] - 15.0,
+                        "wheel_rl_kph": rows[i]["speed_kph"], "wheel_rr_kph": rows[i]["speed_kph"]})
+    rows[5].update({"wheel_fl_kph": 16.09, "wheel_fr_kph": 16.09,  # the pull-away second: wheelspin
+                    "wheel_rl_kph": 10.0, "wheel_rr_kph": 10.0, "gps_speed_kph": 12.0})
+    m = summarise(rows)
+    assert m["wheel_slip"] is not None
+    # the lockup (-15, rows 15/16) is larger than the pull-away wheelspin (+6.09, row 5)
+    assert m["wheel_slip"]["max_front_minus_rear_kph"] == -15.0
+    assert m["wheel_slip"]["front_minus_rear_at"] == rows[15]["t"].isoformat()
+    # wheels against GPS at row 15: mean (15+15+30+30)/4 = 22.5 against 30 kph ground speed
+    assert m["wheel_slip"]["max_wheel_minus_gps_kph"] == -7.5
+    assert m["wheel_slip"]["wheel_minus_gps_at"] == rows[15]["t"].isoformat()
+    assert len(m["braking_events"]) == 1
+    assert m["braking_events"][0]["max_front_minus_rear_kph"] == -15.0
+
+
+def test_without_wheel_roles_there_is_no_slip_reference():
+    m = summarise(drive(), frames_received=19, completeness_pct=100.0)
+    assert m["wheel_slip"] is None
+    assert m["braking_events"][0]["max_front_minus_rear_kph"] is None
+    assert "wheel_fl_kph" in m["quality"]["roles_unavailable"]
+
+
 def test_braking_events_carry_speeds_location_and_peak():
     m = summarise(drive(), frames_received=19, completeness_pct=100.0)
     # 50 -> 10 km/h over the two intervals j=10,11: one event, entry 30 exit 10, peak -0.57 g
@@ -115,7 +142,8 @@ def test_a_short_drive():
     assert m["temperatures_c"]["coolant"] == {"start": 70.0, "max": 83.0, "end": 83.0}
     assert m["temperatures_c"]["oil"] is None
     assert m["quality"]["frames_used"] == 19 and m["quality"]["intervals_without_gps"] == 5
-    assert m["quality"]["roles_unavailable"] == ["throttle_pct", "steering_deg", "oil_temp_c"]
+    assert m["quality"]["roles_unavailable"] == ["throttle_pct", "steering_deg", "oil_temp_c",
+                                                 "wheel_fl_kph", "wheel_fr_kph", "wheel_rl_kph", "wheel_rr_kph"]
     assert "km (GPS" in one_line("s1", m)
 
 

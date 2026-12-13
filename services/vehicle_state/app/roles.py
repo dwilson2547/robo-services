@@ -11,6 +11,7 @@ from typing import Any
 ROLE_COLUMNS = (
     "speed_kph", "rpm", "throttle_pct", "brake_on", "brake_kpa", "gear", "steering_deg",
     "odometer_km", "coolant_c", "oil_temp_c", "prndl",
+    "wheel_fl_kph", "wheel_fr_kph", "wheel_rl_kph", "wheel_rr_kph",
 )
 
 _UNITS = {

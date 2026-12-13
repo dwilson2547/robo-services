@@ -20,6 +20,7 @@ from typing import Any
 ROLES = {
     "speed_kph", "rpm", "throttle_pct", "brake_on", "brake_kpa", "gear", "steering_deg",
     "odometer_km", "coolant_c", "oil_temp_c", "injector_pw_us", "cylinders", "prndl",
+    "wheel_fl_kph", "wheel_fr_kph", "wheel_rl_kph", "wheel_rr_kph",
 }
 SELECTOR = {"P", "R", "N", "D", "L"}
 

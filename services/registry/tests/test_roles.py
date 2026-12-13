@@ -9,11 +9,34 @@ BO_ 1217 OilTemp: 8 ECM
 
 BO_ 497 ECMPRDNL: 8 ECM
  SG_ PRNDL : 3|4@0+ (1,0) [0|0] "" Vector__XXX
+
+BO_ 840 EBCMWheelSpdFront: 4 EBCM
+ SG_ FLWheelSpd : 7|16@0+ (0.03125,0) [0|0] "km/h" Vector__XXX
+ SG_ FRWheelSpd : 23|16@0+ (0.03125,0) [0|0] "km/h" Vector__XXX
+
+BO_ 842 EBCMWheelSpdRear: 4 EBCM
+ SG_ RLWheelSpd : 7|16@0+ (0.03125,0) [0|0] "km/h" Vector__XXX
+ SG_ RRWheelSpd : 23|16@0+ (0.03125,0) [0|0] "km/h" Vector__XXX
 """
 
 
+def test_wheel_roles_map_the_axle_positions():
+    roles = {
+        "wheel_fl_kph": {"signal": "FLWheelSpd"},
+        "wheel_fr_kph": {"signal": "FRWheelSpd"},
+        "wheel_rl_kph": {"signal": "RLWheelSpd"},
+        "wheel_rr_kph": {"signal": "RRWheelSpd"},
+    }
+    assert validate_roles(roles, DBC) == []
+    # a mph wheel signal converts, like speed_kph
+    assert validate_roles({"wheel_fl_kph": {"signal": "FLWheelSpd", "unit": "mph"}}, DBC) == []
+    assert "wheel_fl_kph: signal 'Nope' is not in this DBC" in "\n".join(
+        validate_roles({"wheel_fl_kph": {"signal": "Nope"}}, DBC))
+
+
 def test_signals_are_read_from_the_dbc():
-    assert dbc_signals(DBC) == {"VehicleSpeed", "VehicleSpeedLeft", "EngineOilTemp", "PRNDL"}
+    assert dbc_signals(DBC) == {"VehicleSpeed", "VehicleSpeedLeft", "EngineOilTemp", "PRNDL",
+                                "FLWheelSpd", "FRWheelSpd", "RLWheelSpd", "RRWheelSpd"}
 
 
 def test_valid_roles_have_no_problems():
