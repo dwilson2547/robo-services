@@ -20,6 +20,7 @@ from app.schemas.app_api import (
 )
 from app.services import osm as osm_service
 from app.services import tracks as track_service
+from app.services import track_metrics
 from app.config import settings
 from app.schemas.sessions import AppSessionOut, SessionSummaryOut, TrackOut
 from app.services.sessions import TRACK_COLUMNS, delete_vehicle_state, derive_state, fetch_track
@@ -133,6 +134,7 @@ def delete_my_session(source_session: str, user: User = Depends(current_user), d
 
 @router.get("/sessions/{source_session}/frames")
 def my_session_frames(source_session: str, user: User = Depends(current_user_or_device), db: Session = Depends(get_db)):
+
     """The frames (by base_timestamp_us) of one of the caller's sessions that reached the
     pipeline, so the phone's background catch-up sends only the rest
     (docs/plans/2026-11-04-reliable-uploads.md §1). 404 while the session is unknown.
@@ -153,6 +155,71 @@ def my_session_track(source_session: str, user: User = Depends(current_user), db
         raise HTTPException(status_code=503, detail="Timescale is not configured")
     return {"source_session": row.source_session, "columns": TRACK_COLUMNS,
             "rows": fetch_track(settings.timescale_database_url, row.source_session, row.device_id)}
+
+
+def _my_session_laps(db: Session, user: User, source_session: str):
+    """One of the caller's sessions, its track and its laps against it. 404 when the
+    session has no track (race mode picks one) or the track has no geometry to drive."""
+    row = _my_session(db, user, source_session)
+    if not settings.timescale_database_url:
+        raise HTTPException(status_code=503, detail="Timescale is not configured")
+    track = db.get(Track, row.track_id) if row.track_id else None
+    course = track_metrics.Course(track.geometry, track.start_line) if track else None
+    if course is None or course.length_m <= 0:
+        raise HTTPException(status_code=404, detail="the session has no track with a geometry")
+    rows = track_metrics.fetch_lap_rows(settings.timescale_database_url, row.source_session, row.device_id)
+    laps = track_metrics.session_laps(rows, course, track.id, track.name, row.source_session, row.device_id)
+    return row, track, course, laps
+
+
+@router.get("/sessions/{source_session}/laps")
+def my_session_laps(source_session: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """The laps of one of the caller's sessions against its track: the session's 1 s
+    vehicle_state rows snapped to the track's geometry, split at the start/finish
+    (the s-wrap), each with its times, speeds and whether it is a full lap."""
+    row, track, course, laps = _my_session_laps(db, user, source_session)
+    return {"source_session": row.source_session,
+            "track": {"id": track.id, "name": track.name, "length_m": round(course.length_m, 1)},
+            "laps": track_metrics.lap_summaries(laps)}
+
+
+@router.get("/sessions/{source_session}/laps/delta")
+def my_session_delta(source_session: str, user: User = Depends(current_user), db: Session = Depends(get_db),
+                     reference: int = Query(None, description="lap number; default the fastest complete lap"),
+                     comparison: int = Query(None, description="lap number; default the latest complete lap")):
+    """Delta-time of one lap against another: cumulative time gained/lost every 10 m
+    of the track (pipelines.md Tier 1). Positive is the comparison running slower."""
+    _, _, _, laps = _my_session_laps(db, user, source_session)
+    summaries = track_metrics.lap_summaries(laps)
+    complete = [s["lap_number"] for s in summaries if s["complete"]]
+    if not complete:
+        raise HTTPException(status_code=404, detail="no complete laps in this session")
+    if reference is not None and reference not in complete:
+        raise HTTPException(status_code=404, detail=f"no complete lap {reference} in this session")
+    if comparison is not None and comparison not in complete:
+        raise HTTPException(status_code=404, detail=f"no complete lap {comparison} in this session")
+    ref = reference if reference is not None else min(
+        complete, key=lambda n: next(s["duration_s"] for s in summaries if s["lap_number"] == n))
+    cmp_ = comparison if comparison is not None else max(complete)
+    if ref == cmp_:
+        raise HTTPException(status_code=404, detail="reference and comparison are the same lap")
+    by_number = {lap.lap_number: lap for lap in laps}
+    return {"source_session": source_session, "reference": ref, "comparison": cmp_,
+            "delta": track_metrics.delta_trace(laps, by_number[ref], by_number[cmp_])}
+
+
+@router.get("/sessions/{source_session}/laps/{lap_number}/sectors")
+def my_session_sectors(source_session: str, lap_number: int, user: User = Depends(current_user),
+                       db: Session = Depends(get_db), divisions: int = Query(4, ge=2, le=12)):
+    """One lap in equal sectors of the track: time in each, entry/exit/min/mean/max
+    speed. User-defined s-ranges (a segments table) come later; these are automatic."""
+    _, _, _, laps = _my_session_laps(db, user, source_session)
+    lap = next((l for l in laps if l.lap_number == lap_number), None)
+    if lap is None:
+        raise HTTPException(status_code=404, detail=f"no lap {lap_number} in this session")
+    return {"source_session": source_session, "lap_number": lap_number,
+            "sectors": track_metrics.sector_stats(lap, divisions)}
+
 
 
 def _headline(metrics: dict) -> dict:
