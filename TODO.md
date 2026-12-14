@@ -79,6 +79,10 @@ A battery-powered unit on a kart: GPS + IMU, no CAN; spark-plug RPM is a stretch
 - [ ] **10 Hz GPS** (the drone M10 from the dongle refresh); short laps and tight corners need it.
 - [ ] **Stretch: RPM from an inductive pickup** (a few turns of wire round the plug lead, as commercial kart loggers do) into a GPIO pulse counter; needs signal conditioning for ignition spikes.
 
+## Corner, lap and wheel-speed metrics (2026-12-13)
+
+- [ ] **wheel_slip: the wheel-vs-GPS comparison needs a speed-conditioned baseline.** The mean wheel-vs-GPS delta over the 36 Impala drives looks plausible, but the worst moment reads −4.4 kph (wheel *below* GPS) where an over-read of ~+5 % was expected: low-speed moments (parking, creeping) dominate an unconditioned mean and confound the sign. Before trusting wheel_slip's sign or magnitude per drive, build a baseline of wheel-vs-GPS delta as a function of speed (bins over real drives) and evaluate slip moments against it, not against a single fleet mean. Real slip scenarios need track friends' dongle data (plan: `docs/plans/2026-12-12-corner-and-lap-metrics.md`, step 5 follow-on).
+
 ## Medium
 
 - [ ] **Try Adafruit GPS-RTK-SMA on the datalogger** — Swap in the ZED-F9P based Adafruit GPS-RTK-SMA breakout as the GPS source. Evaluate accuracy improvement and assess fit for the personal high-end logger build. Compare with current GPS at same location.

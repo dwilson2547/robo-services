@@ -1,3 +1,6 @@
+# Build with services/registry/ as the context (unlike the other services, which build
+# from the repo root) — the UI stage copies ui/ from here:
+#   docker build -f services/registry/Dockerfile -t dwilson2547/robo-services-registry:<tag> services/registry/
 FROM node:20-alpine AS ui-builder
 WORKDIR /ui
 COPY ui/package*.json ./
