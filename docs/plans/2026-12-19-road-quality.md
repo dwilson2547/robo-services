@@ -59,8 +59,8 @@ New columns per row, from the interval's IMU samples:
 | Column | Content |
 |---|---|
 | `accel_cov` jsonb | `{xx, yy, zz, xy, xz, yz}`: covariance of linear acceleration about the interval's own mean, (m/s²)². For any unit axis u, the variance along u is uᵀΣu, so the vertical axis can be chosen later, per drive. Taking out the interval mean is the high-pass (roughly 1 Hz at 1 s rows). |
-| `accel_peak` jsonb | `{x, y, z, ms}`: the sample farthest (vector norm) from the interval mean, minus that mean, with its offset in ms from the row's `t`. This is the pothole candidate and when in the second it hit. |
-| `up` jsonb | `{x, y, z}`: the mean world-up vector of the interval's quaternions in the sensor frame (`ux = 2(qx·qz − qw·qy)`, `uy = 2(qy·qz + qw·qx)`, `uz = 1 − 2(qx² + qy²)`, `docs/hardware/bno085_9dof_imu.md`), normalised. Null when the interval has no quaternion. |
+| `accel_peaks` jsonb | `[{x, y, z, ms}]`: candidate hardest hits, each a sample's deviation from the interval mean with its offset in ms from the row's `t`. The candidates are the sample farthest from the mean overall, the one farthest along each sensor axis, and the one farthest along `imu_up`, de-duplicated. `max |u · peak|` over them is exact for u along a sensor axis or `imu_up`, and a lower bound in between. A single overall peak would lose a vertical pothole to a bigger sideways jolt in the same second (code review, 2026-12-19). |
+| `imu_up` jsonb | `{x, y, z}`: the mean world-up vector of the interval's quaternions in the sensor frame (`ux = 2(qx·qz − qw·qy)`, `uy = 2(qy·qz + qw·qx)`, `uz = 1 − 2(qx² + qy²)`, `docs/hardware/bno085_9dof_imu.md`), normalised. Null when the interval has no quaternion. |
 
 `frames.py` reads `payload.quaternion` into `ImuSample` (optional field). The store's existing
 `ADD COLUMN IF NOT EXISTS` path adds the columns. Older rows stay null until back-filled.
@@ -75,13 +75,13 @@ axis in 1c.
 
 ### 1c. `road.py`: pure, in drive_summary and the registry, with a copy test like `gforce.py`
 
-- **Vertical axis per drive:** the median `up` over moving rows when enough rows have one.
+- **Vertical axis per drive:** the median `imu_up` over moving rows when enough rows have one.
   Otherwise use the yaw axis from `gforce.g_forces` (`GForces.yaw_axis`; its sign doesn't matter
   here). With no axis there is no rating, and the chip is hidden, as G-force does.
-- ⚠ **Frame check:** on the Impala drives the angle between the median `up` and the gforce yaw axis
+- ⚠ **Frame check:** on the Impala drives the angle between the median `imu_up` and the gforce yaw axis
   should be a few degrees. If it isn't, the quaternion and the acceleration frames don't line up,
   and the quaternion path is dropped in favour of the yaw axis.
-- **Per row:** `vert_rms = sqrt(uᵀ Σ u)` and `vert_peak = |u · accel_peak|`.
+- **Per row:** `vert_rms = sqrt(uᵀ Σ u)` and `vert_peak = max |u · peak|` over `accel_peaks`.
 - **Index:** `vert_rms / (speed_kph / 50)^k` with k = 0.6. k is ✅ measured on max − min; 📋 re-fit
   it on `vert_rms` after the back-fill, the same way (same cell, different speeds). The index reads
   as roughness felt at 50 km/h.
@@ -94,7 +94,7 @@ axis in 1c.
   tunes them.
 - **Hits (pothole markers):** rows where `vert_peak` ≥ P and ≥ m × the stretch's `vert_rms`.
   📋 Set P and m on the back-filled drives so that hits are rare on smooth roads. A hit's location
-  is interpolated between the row's fix and the next one using `accel_peak.ms`. Speed bumps, rail
+  is interpolated between the row's fix and the next one using that peak's `ms`. Speed bumps, rail
   crossings and expansion joints count as hits too: they are things the car hit.
 - **Vehicles:** step 1 uses a single scale, the Impala's (37 of the 51 drives). Other cars are
   rated on that scale and the summary says so. A per-car scale, from stretches shared with the
@@ -125,7 +125,7 @@ endpoint passes the block through unchanged.
 
 ## Checks before step 1 counts as done
 
-1. The `up` against yaw-axis agreement from 1c, moving it from ⚠ to ✅.
+1. The `imu_up` against yaw-axis agreement from 1c, moving it from ⚠ to ✅.
 2. The new index repeats across drives at the same 100 m cell at least as well as the crude 0.52.
    If it doesn't, the change made it worse: stop and look.
 3. **Anchor check with the user, before the app work:** a one-off map of every back-filled drive,

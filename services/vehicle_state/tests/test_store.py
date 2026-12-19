@@ -76,3 +76,18 @@ def test_receive_and_write_times_are_stored_and_added_to_older_tables(store):
     [got] = store.rows("s1", "phone-1")
     assert got["received_at"] == datetime(2026, 11, 3, 21, 28, 5, 500000, tzinfo=timezone.utc)
     assert got["written_at"] == written
+
+
+def test_road_quality_columns_round_trip_and_are_added_to_older_tables(store):
+    from app.snapshot import ImuSample
+    with store.conn, store.conn.cursor() as cur:
+        cur.execute("ALTER TABLE telemetry.vehicle_state_test DROP COLUMN accel_cov, DROP COLUMN accel_peaks,"
+                    " DROP COLUMN imu_up")
+    store.ensure_schema()
+    imu = [ImuSample(BASE + i * 20_000, {"x": 0.0, "y": 0.0, "z": 1.0 if i % 2 else -1.0}, {"x": 0, "y": 0, "z": 0},
+                     {"w": 1.0, "x": 0.0, "y": 0.0, "z": 0.0} if i % 5 == 0 else None) for i in range(50)]
+    store.write(build_rows(FrameData("s1", "phone-1", BASE, imu=imu), 1_000_000, {}, {}, complete=True))
+    [got] = store.rows("s1", "phone-1")
+    assert got["accel_cov"]["zz"] == 1.0
+    assert got["accel_peaks"] == [{"x": 0.0, "y": 0.0, "z": -1.0, "ms": 0}]
+    assert got["imu_up"] == {"x": 0.0, "y": 0.0, "z": 1.0}

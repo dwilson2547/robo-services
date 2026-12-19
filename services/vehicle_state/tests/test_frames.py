@@ -124,3 +124,14 @@ def test_a_frame_keeps_the_latest_receive_time_of_its_records():
         t.ingest("gps", offset, {**rec("gps", BASE), "received_at": received}, 0.0)
     t.ingest("imu", 0, rec("imu", BASE), 0.0)  # no received_at: ignored
     assert t.frames[("s1", "phone-1")][BASE].received_at == "2026-11-03T21:28:07.9+00:00"
+
+
+def test_imu_quaternion_is_kept_when_kreceiver_sent_one():
+    # kreceiver puts the 10 Hz rotation vector on every 5th IMU record only
+    t = FrameTable()
+    with_q = rec("imu", BASE)
+    with_q["payload"]["quaternion"] = {"w": 0.9, "x": 0.1, "y": -0.2, "z": 0.3}
+    t.ingest("imu", 1, with_q, 0.0)
+    t.ingest("imu", 2, rec("imu", BASE), 0.0)
+    [first, second] = t.frames[("s1", "phone-1")][BASE].data.imu
+    assert first.quat == {"w": 0.9, "x": 0.1, "y": -0.2, "z": 0.3} and second.quat is None

@@ -106,7 +106,8 @@ class FrameTable:
         if kind == "gps":
             data.gps.append(GpsFix(_t_us(record["captured_at"]), payload))
         elif kind == "imu":
-            data.imu.append(ImuSample(_t_us(record["captured_at"]), payload["accel_m_s2"], payload["gyro_deg_s"]))
+            data.imu.append(ImuSample(_t_us(record["captured_at"]), payload["accel_m_s2"], payload["gyro_deg_s"],
+                                      payload.get("quaternion")))
         elif kind == "can":
             data.can.append(CanSample(base + int(payload.get("dt_us") or 0), payload.get("signals") or {}))
             data.dbc = payload.get("dbc", data.dbc)

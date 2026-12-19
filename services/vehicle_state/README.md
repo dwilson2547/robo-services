@@ -41,7 +41,11 @@ across five topics anyway.
 Columns: role columns (`speed_kph`, `rpm`, `throttle_pct`, `brake_on`,
 `brake_kpa`, `gear`, `steering_deg`, `odometer_km`, `coolant_c`, `oil_temp_c`;
 NULL when the vehicle's DBC does not map the role), the last GPS fix and fix
-count, IMU per-axis mean/min/max, `signals` (every signal's state at the
+count, IMU per-axis mean/min/max, the acceleration's spread for road roughness
+(`accel_cov`: covariance about the interval's own mean, so sustained g drops out; `accel_peaks`:
+candidate hardest hits, the samples farthest from that mean overall, along each sensor axis and
+along `imu_up`, with their ms offsets; `imu_up`: world up in the sensor frame from
+the 10 Hz game rotation vector; see `docs/plans/2026-12-19-road-quality.md`), `signals` (every signal's state at the
 interval end), `signal_stats` (`[min, max, mean, count]` of signals seen in the
 interval), `carried` (signals carried forward, age in ms), `dbc`, `complete`.
 
