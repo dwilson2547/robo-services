@@ -1,7 +1,8 @@
 # Road quality: how rough a road is, from the dongle IMU
 
 Status: **step 1 in progress** (2026-12-19). 1a and 1b are done: vehicle-state `20261219-road-v1` is
-deployed, and 44 of the 51 drives are back-filled. 1c onwards is not started. Steps 2 and 3 are an
+deployed and all 51 drives are back-filled. 1c's `road.py` is written and calibrated with starting
+values; nothing uses it yet. Waiting on the anchor check with the user (checkpoint 3). Steps 2 and 3 are an
 outline only: ask before starting them. Pattern followed: the G-force route view (CANStream 0.7.0,
 `services/drive_summary/app/gforce.py`) and the corner plan (`2026-12-12-corner-and-lap-metrics.md`).
 
@@ -81,10 +82,11 @@ vehicle_state image is built, run it report-only over every drive, then with `--
 - Applied to 43 more drives: every Impala drive, the two of vehicle 8, and the drives of the
   vehicles without a DBC. Counts unchanged on all of them. 44 drives now carry the columns, and
   every interval with at least two IMU samples has them, `imu_up` included: all 44 had quaternions.
-- **Held back, for the user to decide:** the six vehicle-5 EcoSport drives decoded before
-  2026-11-28 15:25 UTC, when that DBC gained brake torque, brake switch and coolant, and the F-150
-  drive. Re-running them would also change their decoded signals and summaries, which is outside
-  this step. Until then they have no road columns.
+- Seven drives were held back first, because their DBC changed after they were decoded: six
+  EcoSport drives and the F-150 drive. Re-run at the user's go the same day. The six EcoSport
+  drives came out identical, rows and summaries alike, apart from the new columns. The F-150
+  drive gained CAN speed, RPM, gear and wheel speeds on its 281 rows and one more row, and its
+  summary gained the CAN distance, gears and corners.
 
 ### 1c. `road.py`: pure, in drive_summary and the registry, with a copy test like `gforce.py`
 
@@ -99,23 +101,47 @@ vehicle_state image is built, run it report-only over every drive, then with `--
   down (a right turn is about −up), as expected. Within a drive, each row's own `imu_up` wanders
   up to 9–13° from the drive median at p95: the fusion tilts under sustained g. So use the drive
   median, not each row's own `imu_up`.
-- **Per row:** `vert_rms = sqrt(uᵀ Σ u)` and `vert_peak = max |u · peak|` over `accel_peaks`.
-- **Index:** `vert_rms / (speed_kph / 50)^k` with k = 0.6. k is ✅ measured on max − min; 📋 re-fit
-  it on `vert_rms` after the back-fill, the same way (same cell, different speeds). The index reads
-  as roughness felt at 50 km/h.
+- **Per row:** `vert_peak = max |u · peak|` over `accel_peaks`, the hardest vertical jolt.
+  `vert_rms = sqrt(uᵀ Σ u)` was the plan, but the peak repeats better. ✅ Measured on the Impala,
+  2026-12-19, on the same rows and the same pairs of drives over the same cell (Spearman). Each
+  measure is divided by (speed/50)^k with its own k:
+
+  | Measure | per row, 50 / 100 / 200 m | smoothed ±50 m, 50 / 100 / 200 m |
+  |---|---|---|
+  | `vert_rms` (k 0.67) | 0.41 / 0.39 / 0.44 | 0.44 / 0.41 / 0.43 |
+  | `vert_peak` (k 0.62) | 0.47 / 0.47 / 0.55 | 0.53 / 0.49 / 0.52 |
+  | max − min on the dominant axis (k 0.63) | 0.46 / 0.46 / 0.54 | 0.51 / 0.48 / 0.51 |
+  | feasibility measure (max − min ÷ the drive's speed-bin median), 100 m | 0.39 | |
+
+  ⚠ Why the RMS does worse is a hypothesis. Above 100 km/h it jumps (median 0.89 → 1.58 m/s²) and
+  the peak-to-RMS ratio falls from 2.4 to 2.1. A steady shake, such as wheel imbalance, would do
+  that, and the road wouldn't explain it. The engine isn't it: stationary rows have a median of
+  0.11 m/s².
+- **Index:** `vert_peak / (speed_kph / 50)^k` with ✅ k = 0.62, re-fitted on `vert_peak` over
+  2,365 same-cell pairs at least 25% apart in speed: 0.63 by least squares, 0.61 by median. The
+  index reads as the jolt felt at 50 km/h.
 - **Rated rows:** ≥ 30 km/h and ≥ 40 IMU samples. Slower rows get no rating (stop-and-go, parking,
   speed bumps taken slowly) and are drawn grey.
 - **Smoothing:** each row's colour is the median index over ±50 m of distance along the route.
   100 m cells repeat better than 50 m ones on the crude measure (0.52 against 0.49).
-- **Levels 1–5:** Smooth, Good, Fair, Rough, Very rough. 📋 The starting bands are the quintiles of
-  the smoothed index over every rated km on file after the back-fill; the anchor check below then
-  tunes them.
-- **Hits (pothole markers):** rows where `vert_peak` ≥ P and ≥ m × the stretch's `vert_rms`.
-  📋 Set P and m on the back-filled drives so that hits are rare on smooth roads. A hit's location
-  is interpolated between the row's fix and the next one using that peak's `ms`. Speed bumps, rail
+- **Levels 1–5:** Smooth, Good, Fair, Rough, Very rough. ✅ Starting bands (`BANDS_VERSION` 1): the
+  quintiles of the smoothed index over the Impala's 1,256 rated km, so each level starts at about
+  a fifth of the distance. Levels 2–5 start at 1.33, 1.73, 2.16 and 2.70 m/s². 📋 The anchor
+  check below tunes them.
+- **Hits (pothole markers):** rows at 20 km/h or more where `vert_peak` ≥ P and ≥ m × the median
+  `vert_peak` of the other rows within ±100 m. Only rows at 20 km/h or more count as the road
+  around, because a stop's idle rows all sit at one distance and would pull the median down. At
+  least two such rows are needed. A jolt felt in two neighbouring rows, under 1 s apart, counts
+  once. ✅ Starting values P = 0.8 g and m = 2, from a grid of P 0.3–0.8 g × m 2–3 on the Impala.
+  They give the sharpest split: 732 hits, 0.05 per km on Smooth stretches, then 0.11, 0.31, 0.52,
+  and 1.90 on Very rough. 📋 Check 4 below tunes them. A hit's location
+  is interpolated in time between the GPS fixes either side of the peak. vehicle_state keeps a
+  row's last fix without its time, so the fix time is estimated from `gps_fixes`: mid-row at
+  1 Hz, near the end at 10 Hz (code review, 2026-12-19). Speed bumps, rail
   crossings and expansion joints count as hits too: they are things the car hit.
 - **Vehicles:** step 1 uses a single scale, the Impala's (37 of the 51 drives). Other cars are
-  rated on that scale and the summary says so. A per-car scale, from stretches shared with the
+  rated on that scale and the summary says so. ✅ It matters: the median smoothed index is 1.94 on
+  the Impala (1,256 km) and 0.71 on the EcoSport (108 km), so the EcoSport reads mostly Smooth. A per-car scale, from stretches shared with the
   Impala, comes with step 2's cross-drive cells.
 
 ### 1d. drive_summary metrics 9
@@ -145,11 +171,17 @@ endpoint passes the block through unchanged.
 
 1. The `imu_up` against yaw-axis agreement from 1c, moving it from ⚠ to ✅.
 2. The new index repeats across drives at the same 100 m cell at least as well as the crude 0.52.
-   If it doesn't, the change made it worse: stop and look.
+   If it doesn't, the change made it worse: stop and look. ✅ 2026-12-19, after a look. The 0.52
+   came from a different subset of drives. On the same rows and pairs, the feasibility measure
+   scores 0.39 and the new index 0.47 per row, 0.49 smoothed (the table in 1c). Pairs of drives
+   in different cars correlate negatively on the shared scale (−0.26 per row), as the EcoSport
+   difference above predicts.
 3. **Anchor check with the user, before the app work:** a one-off map of every back-filled drive,
    coloured by the starting bands. The user names stretches they know, from smooth to awful, and
    the bands move until those stretches land where the user would put them. Record the bands and
-   the date here.
+   the date here. 📋 Map made 2026-12-19, outside the repo because it holds locations: 100 m
+   stretches, every drive and the hits. The user can mark a stretch with the level they'd give it,
+   or a hit as real or not, and copy their answers back.
 4. Hits checked against places the user knows (a pothole, a rail crossing).
 5. On the phone, on a real drive: chip, colours, markers, tap readout and summary. Add a CHANGELOG
    note, as for 0.7.0 and 0.8.0.

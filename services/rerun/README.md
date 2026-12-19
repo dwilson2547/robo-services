@@ -15,16 +15,20 @@ Status (2026-11-28): run in the cluster as a one-off Job, report-only first, the
 2018 EcoSport drives of vehicle 5 (speed against GPS afterwards r 0.91-0.999). Applied 2026-11-29 to the two drives of vehicle 8 (the second 2018 EcoSport entry; speed against GPS r 0.997 and
 0.999). Nothing deploys or triggers it.
 
-Applied 2026-12-19 (image `20261219-road-v1`) to 44 of the 51 drives, to back-fill vehicle-state's
-road-roughness columns (`docs/plans/2026-12-19-road-quality.md` 1b). Held back: the six vehicle-5
-drives and the F-150 drive, whose DBCs changed after their last decode.
+Applied 2026-12-19 (image `20261219-road-v1`) to all 51 drives, to back-fill vehicle-state's
+road-roughness columns (`docs/plans/2026-12-19-road-quality.md` 1b). Seven went last, after the
+user agreed, because their DBC had changed since they were decoded. Six came out identical apart
+from the new columns. The F-150 drive gained CAN speed, RPM, gear and wheel speeds.
 
-**Before a back-fill, check for drives whose DBC changed since they were decoded.** A re-run
-always decodes with the vehicle's current DBC, so such a drive's signals change along with
+**Before a back-fill, look for drives whose DBC changed since they were decoded.** A re-run
+always decodes with the vehicle's current DBC, so such a drive's signals can change along with
 whatever the back-fill is for. Count changes in the report-only run show only new signals; a
 changed scale keeps the counts. The summary's `rerun` stamp can't tell you either, because
 drive-summary drops it on the next metrics version. Compare the registry's `dbcs.updated_at`
-with when the drive was last decoded: its live write, or the re-run dates recorded here.
+with when the drive was last decoded: its live write, or the re-run dates recorded here. A later
+DBC date is a reason to look, not proof of a change: six of the seven drives flagged this way in
+2026-12 came out identical. To settle it, save the drive's rows and summary first and diff them
+after the re-run.
 
 ## What it reads and writes
 
