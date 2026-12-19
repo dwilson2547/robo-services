@@ -1,6 +1,7 @@
 # Road quality: how rough a road is, from the dongle IMU
 
-Status: **proposed** (2026-12-19). Step 1 is planned below; nothing is built. Steps 2 and 3 are an
+Status: **step 1 in progress** (2026-12-19). 1a and 1b are done: vehicle-state `20261219-road-v1` is
+deployed, and 44 of the 51 drives are back-filled. 1c onwards is not started. Steps 2 and 3 are an
 outline only: ask before starting them. Pattern followed: the G-force route view (CANStream 0.7.0,
 `services/drive_summary/app/gforce.py`) and the corner plan (`2026-12-12-corner-and-lap-metrics.md`).
 
@@ -69,18 +70,35 @@ New columns per row, from the interval's IMU samples:
 
 `rerun` reuses vehicle_state's row code (`services/rerun/app/reuse.py`). After the new
 vehicle_state image is built, run it report-only over every drive, then with `--apply`.
-⚠ Check first how many archived drives carry `quaternion` in their IMU records and how many have a
-complete archive (rerun's own refusals report this). Drives without quaternions use the fallback
-axis in 1c.
+
+✅ Done 2026-12-19 with rerun `20261219-road-v1`, as one-off Jobs:
+- Report-only over all 51 drives: no refusals, so every archive was complete. 50 drives kept their
+  row, speed and RPM counts. The F-150 drive `1795630967022` would gain speed and RPM, because its
+  vehicle got a DBC on 2026-11-28 and the drive was never re-run.
+- Applied first to one Impala drive (`1796837396340`). 23,364 values of the stored columns
+  (speeds, GPS, accel and gyro stats) were identical before and after; only the new columns
+  changed.
+- Applied to 43 more drives: every Impala drive, the two of vehicle 8, and the drives of the
+  vehicles without a DBC. Counts unchanged on all of them. 44 drives now carry the columns, and
+  every interval with at least two IMU samples has them, `imu_up` included: all 44 had quaternions.
+- **Held back, for the user to decide:** the six vehicle-5 EcoSport drives decoded before
+  2026-11-28 15:25 UTC, when that DBC gained brake torque, brake switch and coolant, and the F-150
+  drive. Re-running them would also change their decoded signals and summaries, which is outside
+  this step. Until then they have no road columns.
 
 ### 1c. `road.py`: pure, in drive_summary and the registry, with a copy test like `gforce.py`
 
 - **Vertical axis per drive:** the median `imu_up` over moving rows when enough rows have one.
   Otherwise use the yaw axis from `gforce.g_forces` (`GForces.yaw_axis`; its sign doesn't matter
   here). With no axis there is no rating, and the chip is hidden, as G-force does.
-- ⚠ **Frame check:** on the Impala drives the angle between the median `imu_up` and the gforce yaw axis
-  should be a few degrees. If it isn't, the quaternion and the acceleration frames don't line up,
-  and the quaternion path is dropped in favour of the yaw axis.
+- ✅ **Frame check** (2026-12-19, `frame_check` over the back-filled rows): the median `imu_up`
+  over moving rows against the gforce yaw axis. Over 42 drives the median angle is 3.0° and the
+  largest is 5.2°. That includes three mounts tilted 31–45° from level, where the other quaternion
+  convention would land tens of degrees off. Two drives have no yaw axis to compare: one is 90 s
+  long, and one Impala drive never confirms its axis from GPS headings. The signed yaw axis points
+  down (a right turn is about −up), as expected. Within a drive, each row's own `imu_up` wanders
+  up to 9–13° from the drive median at p95: the fusion tilts under sustained g. So use the drive
+  median, not each row's own `imu_up`.
 - **Per row:** `vert_rms = sqrt(uᵀ Σ u)` and `vert_peak = max |u · peak|` over `accel_peaks`.
 - **Index:** `vert_rms / (speed_kph / 50)^k` with k = 0.6. k is ✅ measured on max − min; 📋 re-fit
   it on `vert_rms` after the back-fill, the same way (same cell, different speeds). The index reads

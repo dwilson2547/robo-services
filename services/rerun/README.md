@@ -15,6 +15,17 @@ Status (2026-11-28): run in the cluster as a one-off Job, report-only first, the
 2018 EcoSport drives of vehicle 5 (speed against GPS afterwards r 0.91-0.999). Applied 2026-11-29 to the two drives of vehicle 8 (the second 2018 EcoSport entry; speed against GPS r 0.997 and
 0.999). Nothing deploys or triggers it.
 
+Applied 2026-12-19 (image `20261219-road-v1`) to 44 of the 51 drives, to back-fill vehicle-state's
+road-roughness columns (`docs/plans/2026-12-19-road-quality.md` 1b). Held back: the six vehicle-5
+drives and the F-150 drive, whose DBCs changed after their last decode.
+
+**Before a back-fill, check for drives whose DBC changed since they were decoded.** A re-run
+always decodes with the vehicle's current DBC, so such a drive's signals change along with
+whatever the back-fill is for. Count changes in the report-only run show only new signals; a
+changed scale keeps the counts. The summary's `rerun` stamp can't tell you either, because
+drive-summary drops it on the next metrics version. Compare the registry's `dbcs.updated_at`
+with when the drive was last decoded: its live write, or the re-run dates recorded here.
+
 ## What it reads and writes
 
 - Raw CAN, GPS and IMU: the archive bucket, `raw-telemetry/topic=…/source_session=<id>/`.
