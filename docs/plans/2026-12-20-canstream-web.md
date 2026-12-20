@@ -1,0 +1,121 @@
+# CANStream website
+
+Status 2026-12-20: plan, waiting for the user's go on step 1. The mockup (a design canvas the user reviewed
+on 2026-12-20, private to them) was approved as drawn, with the decisions below.
+
+## What it is
+
+The CANStream app's features on a big screen, plus two things the app doesn't have: watching a drive
+live, and sharing drives with other people. Pages, in the mockup's order: Drive (the main screen), Live,
+Drives, the Share dialog, Sharing (with privacy zones), Cars. Tracks, Settings and Admin aren't drawn and
+follow the same layout.
+
+## Decisions
+
+The user's (2026-12-20):
+
+- **Everything is behind a login.** No anonymous access, so no "anyone with the link" shares: a drive's
+  link only opens for people who already have access.
+- **No race work for now** (laps, delta, sectors): there's no real lap data to design against yet.
+- **Host: `canstream.danwils.com`.** The site will probably replace the registry later; for now the
+  registry stays as it is (its admin UI and hosts are untouched).
+- Tracks, Settings and Admin follow the drawn layout and needn't be drawn first.
+
+Proposed here (📐, for the user to confirm with step 1):
+
+- 📐 **Code home: `services/canstream_web/`** in this repo: the API, the site and the chart Argo already
+  deploys sit together, and if the site replaces the registry later, that's a move inside one repo. It
+  follows this repo's rules: neutral test coordinates, no places in code, tests or docs.
+- 📐 **The registry stays the API and the owner of the data.** The site's backend changes are additions to
+  it (new tables through Alembic, new routes, the share checks), not a second service on its database.
+  Nothing existing changes for the phone app.
+- 📐 **Sign-in: the same authentik application as the phone app** (the `phone-gateway` provider, a public
+  client), with the site's address added to its redirect URIs in
+  `infra/cluster-config/authentik/blueprints/phone-gateway.yaml`. Why: the registry's token check
+  (`app/auth.py`) then works unchanged; the login gate is the same group (`phone-gateway-users`); and a
+  drive's owner is matched by `sessions.user_sub`, which is per provider (`sub_mode: hashed_user_id`,
+  `issuer_mode: per_provider`), so the same provider is what guarantees the site sees the same `sub` as
+  the app.
+- 📐 **One address for site and API:** the `canstream.danwils.com` ingress sends `/api/app` to the registry
+  and everything else to the site's container, so the browser makes same-origin calls (no CORS).
+- 📐 **Stack: what the registry's UI already uses** (React 18, Vite, TypeScript, react-router, Leaflet),
+  built into a small static-file image.
+
+## Steps
+
+Each step ends deployed and checked in a browser with the user's account, before the next one starts.
+
+### 1. The site, sign-in, Drives and the Drive page
+
+- `services/canstream_web/`: the app shell (top bar, navigation), sign-in (authorization code with
+  PKCE, silent refresh), Drives (your drives, newest first, filters), the Drive page (map coloured by
+  speed, road or G-force; the timeline with one cursor across map and charts; Moments; summary, road,
+  G-force and details), Delete drive with a confirmation.
+- Data from routes the app already uses: `/sessions`, `/sessions/{id}/summary`, `/sessions/{id}/track`,
+  `/sessions/{id}/frames`. ⚠ unverified: whether the track carries everything the timeline draws (speed,
+  road level, lateral g per second); if not, one read-only route for the per-second series (from
+  `telemetry.vehicle_state`) joins this step.
+- Deploy: an image (`dwilson2547/robo-services-canstream-web`), a Deployment, Service and public ingress
+  in `helm/robo-services` (external-dns public label, cert-manager, the `pubsecure` entry point, like
+  `registry-public-ingress.yaml`); the redirect URI in the `phone-gateway` blueprint.
+- Tests: component tests for the units and colour scales; Playwright against the dev server with the
+  API mocked from recorded responses (neutral coordinates); then the real-world run in prod with the
+  user's account: sign in, open the Dec 17 Impala drive, compare its numbers with the phone's.
+- Failure cases: signed out mid-session (re-sign-in, no lost page), API down (error state with retry),
+  a drive still uploading (partial data shown as such), a drive with no summary yet.
+
+### 2. Cars, Tracks and Settings
+
+- Cars: list and edit every field the app has (name, year, make, model, DBC as a searchable list, CAN
+  filter), road-scale entries (factor 0.2–5 with inline errors, a from-date, a note; adding or removing
+  re-rates the drives), delete with a confirmation. Routes exist.
+- Tracks: find nearby or by ZIP, add; the app's routes exist.
+- Settings: units, account, upload keys (the app's register/revoke routes; ⚠ unverified: whether a
+  list route exists).
+- Failure cases: a refused save keeps the form and shows why; removing a scale entry asks first.
+
+### 3. Sharing and privacy zones
+
+Registry:
+
+- `shares`: owner, a drive or a car, the person, `include_live`, `ends_at`, `revoked_at`, created-at.
+  View only: people you share with can't edit, delete or share further.
+- `privacy_zones`: owner, name, centre, radius.
+- One access helper that every read route uses: the owner, or a share that is active (not revoked, not
+  ended) on that drive or its car. Writes stay owner-only. A drive nobody may see answers 404, not 403.
+- Zones trim every view but the owner's: route points inside a zone are dropped, and hits, corners and
+  the per-second series there too. Summary figures stay whole.
+- Routes: create, change and remove shares; list shared-by-me and shared-with-me; search people who have
+  signed in (the registry's users table); zone create, edit, delete.
+- Tests (testcontainers Postgres): owner, grantee, stranger, revoked, ended; a car share covering a drive
+  recorded after it; zone trimming at the edge; and the failure cases: sharing with someone unknown,
+  sharing a drive you don't own, a stranger guessing a drive id.
+
+Site: the Share dialog, the Sharing page with the zone editor, "Shared with me" on Drives.
+
+Needs from the user: a second account in `phone-gateway-users` for the real-world check (never another
+user's account).
+
+### 4. Live
+
+- Registry: a server-sent-events route for a recording drive (`/sessions/{id}/live`), fed from the
+  per-second `telemetry.vehicle_state` rows of that drive; the same access helper, plus `include_live` for
+  people other than the owner; position withheld inside the owner's zones. When the drive ends, the
+  stream says so and the page turns into the Drive page.
+- Site: the Live page (map following the car, readings, the G-meter, road level, link state) and the
+  "Live now" strip on Drives.
+- ⚠ unverified: how far behind the car the page runs. A row is written once all of that second's data
+  has arrived, or after `VEHICLE_STATE_GRACE_S` (10 s) when part of it never does. Measure it on a real
+  drive. If it is too slow, the fallback is reading the raw telemetry topic directly.
+- Failure cases: the phone loses signal (the "no new data" state, then the gap fills in), the viewer's
+  share is removed mid-drive (the stream closes), the drive ends.
+
+### 5. Admin (later)
+
+The registry UI's pages (users, devices, DBCs, tracks) under Admin, for admins only. Once it matches the
+registry UI, retiring that UI is the user's call (one UI per system).
+
+## Not in this plan
+
+Race sessions (laps, delta, sectors); downloads of drive data; "any signal" colouring on the map; the
+phone app showing drives shared with you.
