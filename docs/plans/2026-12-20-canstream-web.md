@@ -1,8 +1,8 @@
 # CANStream website
 
-Status 2026-12-20: step 1 deployed at `canstream.danwils.com` (site image `20261220-web-v3`, registry
-`20261220-web-v1`); waiting for the user's check with their own account (step 1's real-world run) before
-step 2. The mockup (a design canvas the user reviewed on 2026-12-20, private to them) was approved as
+Status 2026-12-20: steps 1 and 2 deployed at `canstream.danwils.com` (site image `20261220-web-v4`,
+registry `20261220-web-v2`). The user checked step 1 with their own account; step 2 waits for their check
+with it, then their go on step 3. The mockup (a design canvas the user reviewed on 2026-12-20, private to them) was approved as
 drawn, with the decisions below.
 
 ## What it is
