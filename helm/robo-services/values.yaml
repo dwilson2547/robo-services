@@ -173,7 +173,8 @@ driveSummary:
 # app's drives in a browser, behind the same sign-in as the phone. Its ingress also sends /api/app
 # to the registry above. The sign-in server's addresses are the image's defaults (Dockerfile).
 canstreamWeb:
-  enabled: true
+  # on once its first image is pushed (image.tag below)
+  enabled: false
   name: canstream-web
   image:
     repository: dwilson2547/robo-services-canstream-web
