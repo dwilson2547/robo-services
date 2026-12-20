@@ -1,0 +1,30 @@
+# Written by the image's entrypoint from the environment (only CANSTREAM_* variables are
+# substituted), so one image serves prod and the test stack.
+server {
+    listen 8080;
+    server_name _;
+    root /usr/share/nginx/html;
+    server_tokens off;
+
+    # the sign-in server's addresses for the browser (src/config.ts)
+    location = /config.json {
+        include /etc/nginx/conf.d/security-headers.inc;
+        add_header Cache-Control "no-store" always;
+        default_type application/json;
+        return 200 '{"authorizeUrl":"${CANSTREAM_AUTHORIZE_URL}","tokenUrl":"${CANSTREAM_TOKEN_URL}","revokeUrl":"${CANSTREAM_REVOKE_URL}","clientId":"${CANSTREAM_CLIENT_ID}"}';
+    }
+
+    # hashed build output: cache for good
+    location /assets/ {
+        include /etc/nginx/conf.d/security-headers.inc;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        try_files $uri =404;
+    }
+
+    # every app route serves the shell; always revalidated so a release shows on the next load
+    location / {
+        include /etc/nginx/conf.d/security-headers.inc;
+        add_header Cache-Control "no-cache" always;
+        try_files $uri /index.html;
+    }
+}

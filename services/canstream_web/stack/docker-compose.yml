@@ -1,0 +1,88 @@
+# The CANStream website against the real registry and drive-summary, with a fake sign-in server
+# (fake-oidc/) in authentik's place and synthetic drives (seed/). For the real-stack tests:
+# ./stack.sh up, then npm run test:stack (README.md, Tests). Nothing here reaches the cluster.
+name: canstream-web-stack
+
+services:
+  db:
+    # the registry's tables and telemetry.vehicle_state in one database, as the tests need no more
+    image: timescale/timescaledb:latest-pg16
+    environment:
+      # a throwaway database on the stack's own network, never published: no password
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_DB: robo
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "robo"]
+      interval: 2s
+      retries: 30
+
+  oidc:
+    image: node:22-slim
+    command: ["node", "/srv/server.mjs"]
+    volumes:
+      - ./fake-oidc:/srv:ro
+    environment:
+      ISSUER: http://localhost:9400/
+      ACCESS_TTL_S: "40"
+      # the stack front, and `npm run dev` against the stack
+      REDIRECT_URIS: http://localhost:8088/callback,http://localhost:5173/callback
+    ports:
+      - "127.0.0.1:9400:9400"
+
+  registry:
+    build: ../../registry
+    image: canstream-web-stack/registry
+    environment:
+      DATABASE_URL: postgresql://postgres@db:5432/robo
+      TIMESCALE_DATABASE_URL: postgresql://postgres@db:5432/robo
+      AUTHENTIK_ISSUER: http://localhost:9400/
+      AUTHENTIK_JWKS_URL: http://oidc:9400/jwks
+      AUTHENTIK_USERINFO_URL: http://oidc:9400/userinfo
+      GITHUB_TOKEN: ""
+    volumes:
+      - ./seed:/stack/seed:ro
+      - ../../vehicle_state/app:/stack/vsapp:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      oidc:
+        condition: service_started
+
+  drive-summary:
+    build:
+      context: ../../..
+      dockerfile: services/drive_summary/Dockerfile
+    image: canstream-web-stack/drive-summary
+    environment:
+      DB_HOST: db
+      DB_NAME: robo
+      DB_USER: postgres
+      DB_PASSWORD: ""
+      TS_HOST: db
+      TS_NAME: robo
+      TS_USER: postgres
+      TS_PASSWORD: ""
+      DRIVE_SUMMARY_EVERY_S: "2"
+    depends_on:
+      registry:
+        condition: service_started
+
+  site:
+    build: ..
+    image: canstream-web-stack/site
+    environment:
+      CANSTREAM_AUTHORIZE_URL: http://localhost:9400/authorize
+      CANSTREAM_TOKEN_URL: http://localhost:9400/token
+      CANSTREAM_REVOKE_URL: http://localhost:9400/revoke
+      CANSTREAM_AUTH_ORIGIN: http://localhost:9400
+
+  # the cluster ingress's two rules: /api/app to the registry, everything else to the site
+  front:
+    image: nginx:alpine
+    volumes:
+      - ./front/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "127.0.0.1:8088:80"
+    depends_on:
+      - registry
+      - site

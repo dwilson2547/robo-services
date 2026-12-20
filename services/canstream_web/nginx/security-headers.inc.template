@@ -1,0 +1,7 @@
+# Included in every location: an add_header inside a location drops the server's own.
+# connect-src: the API is same-origin; sign-in calls (code exchange, refresh, sign-out) go to the
+# sign-in server. img-src: OpenStreetMap's tiles, as the app's map.
+add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self' ${CANSTREAM_AUTH_ORIGIN}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+add_header X-Content-Type-Options "nosniff" always;
+add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;

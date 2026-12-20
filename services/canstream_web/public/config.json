@@ -1,0 +1,6 @@
+{
+  "authorizeUrl": "http://localhost:9400/authorize",
+  "tokenUrl": "http://localhost:9400/token",
+  "revokeUrl": "http://localhost:9400/revoke",
+  "clientId": "phone-gateway"
+}
