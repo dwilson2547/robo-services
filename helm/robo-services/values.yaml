@@ -178,7 +178,7 @@ canstreamWeb:
   image:
     repository: dwilson2547/robo-services-canstream-web
     pullPolicy: IfNotPresent
-    tag: 20261220-web-v1
+    tag: 20261220-web-v2
   host: canstream.danwils.com
   tlsSecret: canstream-danwils-tls
   resources:
