@@ -109,10 +109,14 @@ test('signing out revokes the sign-in at the provider', async ({ page, request }
   await page.goto('/')
   await expect(rows(page)).toHaveCount(3)
   const before = await counts(request)
+  const errors: string[] = []
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
   await page.getByRole('button', { name: 'Test Driver' }).click()
   await page.getByRole('button', { name: 'Sign out' }).click()
   await expect(page.getByText("You're signed out")).toBeVisible()
-  expect((await counts(request)).revoke).toBe(before.revoke + 1)
+  await expect.poll(async () => (await counts(request)).revoke).toBe(before.revoke + 1)
+  // the provider's revoke sends no CORS headers: the call must not log a CORS error
+  expect(errors).toEqual([])
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(rows(page)).toHaveCount(3)
 })

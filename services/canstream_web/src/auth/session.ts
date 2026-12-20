@@ -214,8 +214,12 @@ export async function signOut(): Promise<void> {
   write(null)
   if (!t?.refreshToken) return
   try {
+    // authentik's revoke endpoint sends no CORS headers (its token endpoint does), so the reply
+    // can't be read here; a form POST goes out without a preflight all the same, and no-cors
+    // says so instead of logging a CORS error on every sign-out
     await fetch(config().revokeUrl, {
       method: 'POST',
+      mode: 'no-cors',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ token: t.refreshToken, token_type_hint: 'refresh_token', client_id: config().clientId }),
     })

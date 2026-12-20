@@ -49,9 +49,9 @@ function issue(user) {
   }
 }
 
-function send(req, res, status, body, headers = {}) {
+function send(req, res, status, body, headers = {}, cors = true) {
   const origin = req.headers.origin
-  if (origin && ORIGINS.has(origin)) {
+  if (cors && origin && ORIGINS.has(origin)) {
     headers['Access-Control-Allow-Origin'] = origin
     headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
     headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization'
@@ -124,7 +124,8 @@ const server = http.createServer(async (req, res) => {
     const f = await form(req)
     refreshTokens.delete(f.get('token'))
     counts.revoke++
-    return send(req, res, 200, '')
+    // as authentik's revoke endpoint: it acts on the call but sends no CORS headers back
+    return send(req, res, 200, '', {}, false)
   }
 
   if (path === '/jwks') return send(req, res, 200, { keys: [JWK] })

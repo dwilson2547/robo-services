@@ -66,9 +66,10 @@ test('signing out forgets the sign-in, revokes it, and stops at a prompt', async
     localStorage.setItem('canstream.auth', JSON.stringify({ accessToken: 'a', refreshToken: 'r-out', expiresAt: Date.now() + 3_600_000 }))
   })
   let revoked = ''
+  // as authentik's revoke: it acts on the call but sends no CORS headers back
   await page.route(`${AUTH}/revoke`, (route) => {
     revoked = new URLSearchParams(route.request().postData() ?? '').get('token') ?? ''
-    return route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': 'http://localhost:4173' }, body: '' })
+    return route.fulfill({ status: 200, body: '' })
   })
   await page.goto('/')
   await page.getByRole('button', { name: 'Test Driver' }).click()
@@ -76,4 +77,5 @@ test('signing out forgets the sign-in, revokes it, and stops at a prompt', async
   await expect(page.getByText("You're signed out")).toBeVisible()
   expect(revoked).toBe('r-out')
   expect(await page.evaluate(() => localStorage.getItem('canstream.auth'))).toBeNull()
+  // that it logs no CORS error is checked on the real stack: a fulfilled route skips that check
 })
