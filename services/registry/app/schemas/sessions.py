@@ -55,8 +55,17 @@ class SummaryHeadline(BaseModel):
     road: RoadHeadline | None = None
 
 
+class PersonOut(BaseModel):
+    """Someone who has signed in, as others see them: no email when authentik never shared one."""
+
+    id: int
+    name: str
+    email: str | None
+
+
 class AppSessionOut(BaseModel):
-    """One of the caller's sessions in the app's history list."""
+    """A session as the app's history list and the website show it: the caller's own, or
+    one shared with them (`owner` set)."""
 
     source_session: str
     device_id: str
@@ -68,6 +77,8 @@ class AppSessionOut(BaseModel):
     vehicle_id: int | None
     vehicle_name: str | None
     summary: SummaryHeadline | None
+    owner: PersonOut | None = None  # whose it is, when it isn't the caller's
+    shared_with: list[PersonOut] = []  # who an active share lets see it (the caller's own only)
 
 
 class TrackOut(BaseModel):

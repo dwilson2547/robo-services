@@ -1,11 +1,14 @@
-"""The phone app's API: everything here needs the user's authentik token
-(app/auth.py) and only ever touches that user's own rows. This prefix is the only
-part of the registry exposed publicly."""
+"""The phone app's API, which the website uses too: everything here needs the user's
+authentik token (app/auth.py). Writes only ever touch the user's own rows; a drive is
+also readable by people its owner shared it with (app_sharing.py), through the owner's
+privacy zones. This prefix is the only part of the registry exposed publicly."""
+
+from typing import Literal
 
 from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy import func, or_
+from sqlalchemy.orm import Session, joinedload
 
 from app import device_tokens
 from app.auth import current_user, current_user_or_device
@@ -13,7 +16,9 @@ from app.db import get_db
 from datetime import UTC, datetime
 
 from app.api.sessions import summary_out
-from app.models import Dbc, Device, RecordingSession, SessionFrame, SessionSummary, Track, User, Vehicle, VehicleRoadScale
+from app.models import (
+    Dbc, Device, RecordingSession, SessionFrame, SessionSummary, Share, Track, User, Vehicle, VehicleRoadScale,
+)
 from app.schemas.app_api import (
     AppCandidateOut, AppDeviceOut, AppDiscoverIn, AppDiscoverOut, AppIngestIn, AppIngestOut, AppTrackOut,
     DbcChoice, MeOut, RoadScaleIn, RoadScaleOut, VehicleIn, VehicleOut,
@@ -24,6 +29,7 @@ from app.services import track_metrics
 from app.config import settings
 from app.schemas.sessions import AppSessionOut, SessionSummaryOut, TrackOut
 from app.services.sessions import TRACK_COLUMNS, delete_vehicle_state, derive_state, fetch_track
+from app.services.sharing import active, covered_for, person_out, readable_session, trim_metrics, trim_track
 
 import logging
 
@@ -158,8 +164,12 @@ def _my_session(db: Session, user: User, source_session: str) -> RecordingSessio
 
 @router.get("/sessions/{source_session}/summary", response_model=SessionSummaryOut)
 def my_session_summary(source_session: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """The drive summary of one of the caller's sessions; 404 while it is not computed yet."""
-    return summary_out(db, _my_session(db, user, source_session))
+    """The drive summary of one of the caller's sessions, or of one shared with them (less
+    the located moments inside the owner's privacy zones); 404 while it is not computed yet."""
+    reading = readable_session(db, user, source_session, datetime.now(UTC))
+    out = summary_out(db, reading.row)
+    out["metrics"] = trim_metrics(out["metrics"], reading.zones)
+    return out
 
 
 RECORDING_GRACE_S = 5 * 60
@@ -203,14 +213,17 @@ def my_session_frames(source_session: str, user: User = Depends(current_user_or_
 
 @router.get("/sessions/{source_session}/track", response_model=TrackOut)
 def my_session_track(source_session: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """The route of one of the caller's sessions, from its vehicle_state rows (empty for
-    sessions recorded before those existed)."""
-    row = _my_session(db, user, source_session)
+    """The route of one of the caller's sessions, or of one shared with them (cut where it
+    runs through the owner's privacy zones), from its vehicle_state rows (empty for sessions
+    recorded before those existed)."""
+    reading = readable_session(db, user, source_session, datetime.now(UTC))
+    row = reading.row
     if not settings.timescale_database_url:
         raise HTTPException(status_code=503, detail="Timescale is not configured")
+    rows = fetch_track(settings.timescale_database_url, row.source_session, row.device_id,
+                       road_scale=road_scale_of(db, row))
     return {"source_session": row.source_session, "columns": TRACK_COLUMNS,
-            "rows": fetch_track(settings.timescale_database_url, row.source_session, row.device_id,
-                                road_scale=road_scale_of(db, row))}
+            "rows": trim_track(TRACK_COLUMNS, rows, reading.zones)}
 
 
 def _my_session_laps(db: Session, user: User, source_session: str):
@@ -293,8 +306,10 @@ def _headline(metrics: dict) -> dict:
     }
 
 
-def _session_out(row: RecordingSession, vehicle_name: str | None, metrics: dict | None, now: datetime) -> dict:
-    """One of the caller's sessions as the history list and the drive page show it."""
+def _session_out(row: RecordingSession, vehicle_name: str | None, metrics: dict | None, now: datetime,
+                 owner: dict | None = None, shared_with: list[dict] | None = None) -> dict:
+    """A session as the history list and the drive page show it: `owner` when it isn't the
+    caller's, `shared_with` (the caller's own) who an active share lets see it."""
     state = derive_state(
         ended_at=row.ended_at, frames_expected=row.frames_expected, frames_received=row.frames_received,
         started_at=row.started_at, last_frame_received_at=row.last_frame_received_at, now=now,
@@ -305,7 +320,25 @@ def _session_out(row: RecordingSession, vehicle_name: str | None, metrics: dict 
         "state": state.state, "completeness_pct": state.completeness_pct,
         "vehicle_id": row.vehicle_id, "vehicle_name": vehicle_name,
         "summary": _headline(metrics) if metrics else None,
+        "owner": owner, "shared_with": shared_with or [],
     }
+
+
+def _people(db: Session, user: User, rows: list[RecordingSession], now: datetime) -> tuple[dict, dict]:
+    """For a page of sessions, by session id: the owner of each one that isn't the caller's,
+    and who active shares let see each of the caller's own."""
+    subs = {r.user_sub for r in rows if r.user_sub != user.sub}
+    by_sub = {u.sub: person_out(u) for u in db.query(User).filter(User.sub.in_(subs))} if subs else {}
+    owners = {r.id: by_sub.get(r.user_sub) for r in rows if r.user_sub != user.sub}
+    audience: dict[int, list[dict]] = {}
+    mine = [r for r in rows if r.user_sub == user.sub]
+    if mine:
+        shares = db.query(Share).options(joinedload(Share.grantee)).filter(Share.owner_id == user.id, active(now)).all()
+        for r in mine:
+            people = {s.grantee.id: s.grantee for s in shares
+                      if s.session_pk == r.id or (s.vehicle_id is not None and s.vehicle_id == r.vehicle_id)}
+            audience[r.id] = [person_out(p) for p in sorted(people.values(), key=lambda p: (p.name, p.id))]
+    return owners, audience
 
 
 def _sessions_with_names(db: Session):
@@ -321,14 +354,19 @@ def my_sessions(
     limit: int = Query(30, ge=1, le=200),
     offset: int = Query(0, ge=0),
     vehicle_id: int | None = Query(None, description="only this vehicle's sessions"),
+    whose: Literal["mine", "shared", "all"] = Query("mine", description="the caller's, shared with them, or both"),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    """The caller's sessions (recorded under their account), newest first, each with
-    its vehicle's name and, once drive-summary has written it, a summary headline."""
+    """Sessions newest first, each with its vehicle's name and, once drive-summary has
+    written it, a summary headline: the caller's own (recorded under their account; the
+    phone's list), the ones active shares give them (less those they hid), or both."""
     if user.sub is None:
         return []
-    query = _sessions_with_names(db).filter(RecordingSession.user_sub == user.sub)
+    now = datetime.now(tz=UTC)
+    mine = RecordingSession.user_sub == user.sub
+    shared = covered_for(user, now, listed_only=True)
+    query = _sessions_with_names(db).filter({"mine": mine, "shared": shared, "all": or_(mine, shared)}[whose])
     if vehicle_id is not None:
         query = query.filter(RecordingSession.vehicle_id == vehicle_id)
     rows = (
@@ -337,16 +375,20 @@ def my_sessions(
         .limit(limit)
         .all()
     )
-    now = datetime.now(tz=UTC)
-    return [_session_out(row, vehicle_name, metrics, now) for row, vehicle_name, metrics in rows]
+    owners, audience = _people(db, user, [row for row, _, _ in rows], now)
+    return [_session_out(row, vehicle_name, metrics, now, owners.get(row.id), audience.get(row.id))
+            for row, vehicle_name, metrics in rows]
 
 
 @router.get("/sessions/{source_session}", response_model=AppSessionOut)
 def my_session(source_session: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """One of the caller's sessions as the history list shows it; 404 for anyone else's."""
-    row = _my_session(db, user, source_session)
+    """One of the caller's sessions, or one shared with them, as the history list shows it;
+    404 for anything else."""
+    now = datetime.now(tz=UTC)
+    row = readable_session(db, user, source_session, now).row
     _, vehicle_name, metrics = _sessions_with_names(db).filter(RecordingSession.id == row.id).one()
-    return _session_out(row, vehicle_name, metrics, datetime.now(tz=UTC))
+    owners, audience = _people(db, user, [row], now)
+    return _session_out(row, vehicle_name, metrics, now, owners.get(row.id), audience.get(row.id))
 
 
 # ── tracks: shared by everyone (a track is a place); found and added from OSM ──

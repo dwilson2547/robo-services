@@ -1,6 +1,9 @@
 from datetime import UTC, datetime
+from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.schemas.sessions import PersonOut
 
 MAX_FILTER_IDS = 64  # what the dongle's FILTER: command takes
 MAX_CAN_ID = 0x1FFFFFFF
@@ -133,3 +136,92 @@ class AppIngestIn(BaseModel):
 class AppIngestOut(BaseModel):
     ingested: list[AppTrackOut]
     skipped: list[dict]
+
+
+def _utc(t: datetime | None) -> datetime | None:
+    return t if t is None or t.tzinfo is not None else t.replace(tzinfo=UTC)
+
+
+class ShareIn(BaseModel):
+    """Share one of the caller's drives (`source_session`) or every drive of one of their cars
+    (`vehicle_id`) with people who have signed in. `ends_at` null: until it is removed."""
+
+    source_session: str | None = None
+    vehicle_id: int | None = None
+    grantee_ids: list[int] = Field(min_length=1, max_length=20)
+    include_live: bool = False
+    ends_at: datetime | None = None
+
+    @field_validator("ends_at")
+    @classmethod
+    def _ends_utc(cls, t: datetime | None) -> datetime | None:
+        return _utc(t)
+
+    @model_validator(mode="after")
+    def _one_target(self) -> "ShareIn":
+        if (self.source_session is None) == (self.vehicle_id is None):
+            raise ValueError("share either a drive (source_session) or a car (vehicle_id)")
+        return self
+
+
+class ShareUpdate(BaseModel):
+    """A share's live view and end; the drive or car and the person stay as they are."""
+
+    include_live: bool
+    ends_at: datetime | None = None
+
+    @field_validator("ends_at")
+    @classmethod
+    def _ends_utc(cls, t: datetime | None) -> datetime | None:
+        return _utc(t)
+
+
+class HiddenIn(BaseModel):
+    hidden: bool
+
+
+class ShareOut(BaseModel):
+    """A share as its owner and the person it is for see it."""
+
+    id: int
+    kind: Literal["drive", "car"]
+    source_session: str | None  # a drive share's drive
+    started_at: datetime | None  # ... and when that drive started
+    vehicle_id: int | None
+    vehicle_name: str | None  # the car (a drive share: the drive's car, if it has one)
+    owner: PersonOut
+    grantee: PersonOut
+    include_live: bool
+    ends_at: datetime | None
+    created_at: datetime
+    active: bool  # not past its end
+    hidden: bool  # hidden from the person's own lists
+
+
+class SharesOut(BaseModel):
+    by_me: list[ShareOut]  # open shares the caller made, ended ones included
+    with_me: list[ShareOut]  # active shares others made for the caller, hidden ones included
+
+
+class ZoneIn(BaseModel):
+    """A privacy zone: a circle of 100 m to 2 km."""
+
+    name: str = Field(min_length=1, max_length=100)
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    radius_m: float = Field(ge=100, le=2000)
+
+    @field_validator("name")
+    @classmethod
+    def _trimmed(cls, name: str) -> str:
+        if not name.strip():
+            raise ValueError("give the zone a name")
+        return name.strip()
+
+
+class ZoneOut(ZoneIn):
+    id: int
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}

@@ -1,6 +1,9 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import (
+    BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -199,3 +202,54 @@ class SessionDiscovery(Base):
     inventory: Mapped[dict] = mapped_column(JSONB, nullable=False)
     candidates: Mapped[list] = mapped_column(JSONB, nullable=False)
     computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Share(Base):
+    """A drive, or every drive of a car, that its owner lets one other person see (migration
+    0014). View only: the person can't edit, delete or share it further. Active while it is
+    neither revoked nor past `ends_at`. A car share covers the car's drives recorded under
+    the owner's account, past and new. Removing a share sets `revoked_at`; the person can hide
+    an active one from their own lists (`hidden_at`) without ending it."""
+
+    __tablename__ = "shares"
+    __table_args__ = (
+        CheckConstraint("(session_pk IS NULL) <> (vehicle_id IS NULL)", name="ck_shares_one_target"),
+        CheckConstraint("grantee_id <> owner_id", name="ck_shares_not_self"),
+        # one open share per person and target: sharing the same thing again changes that one
+        Index("uq_shares_open_session", "session_pk", "grantee_id", unique=True,
+              postgresql_where=text("revoked_at IS NULL")),
+        Index("uq_shares_open_vehicle", "vehicle_id", "grantee_id", unique=True,
+              postgresql_where=text("revoked_at IS NULL")),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    grantee_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    session_pk: Mapped[int | None] = mapped_column(Integer, ForeignKey("sessions.id", ondelete="CASCADE"))
+    vehicle_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("vehicles.id", ondelete="CASCADE"))
+    include_live: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    owner: Mapped["User"] = relationship("User", foreign_keys=[owner_id])
+    grantee: Mapped["User"] = relationship("User", foreign_keys=[grantee_id])
+
+
+class PrivacyZone(Base):
+    """A circle its owner keeps to themselves (migration 0014): every view of their drives but
+    their own leaves out the route, the per-second values and the located moments inside it."""
+
+    __tablename__ = "privacy_zones"
+    __table_args__ = (CheckConstraint("radius_m > 0", name="ck_privacy_zones_radius"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    lat: Mapped[float] = mapped_column(Float, nullable=False)
+    lon: Mapped[float] = mapped_column(Float, nullable=False)
+    radius_m: Mapped[float] = mapped_column(Float, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
