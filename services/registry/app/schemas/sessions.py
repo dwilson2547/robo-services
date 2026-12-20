@@ -37,6 +37,13 @@ class SessionSummaryOut(BaseModel):
     computed_at: datetime
 
 
+class RoadHeadline(BaseModel):
+    """The road a drive covered: km rated, and km at each level ("1" Smooth to "5" Very rough)."""
+
+    rated_km: float
+    km_by_level: dict[str, float]
+
+
 class SummaryHeadline(BaseModel):
     """The few summary numbers a history list shows per session."""
 
@@ -45,6 +52,7 @@ class SummaryHeadline(BaseModel):
     moving_s: float | None
     avg_moving_kph: float | None
     max_kph: float | None
+    road: RoadHeadline | None = None
 
 
 class AppSessionOut(BaseModel):

@@ -278,19 +278,47 @@ def my_session_sectors(source_session: str, lap_number: int, user: User = Depend
 
 def _headline(metrics: dict) -> dict:
     speed = metrics.get("speed_kph") or {}
+    road = metrics.get("road") or {}
     return {
         "distance_km": (metrics.get("distance_km") or {}).get("gps"),
         "duration_s": metrics.get("duration_s"),
         "moving_s": metrics.get("moving_s"),
         "avg_moving_kph": speed.get("avg_moving"),
         "max_kph": speed.get("max_can") if speed.get("max_can") is not None else speed.get("max_gps"),
+        # the road's shares, for a list's road bar; null before road metrics (version 9) or without the IMU
+        "road": {"rated_km": road.get("rated_km") or 0.0, "km_by_level": road.get("km_by_level") or {}}
+        if road.get("axis") else None,
     }
+
+
+def _session_out(row: RecordingSession, vehicle_name: str | None, metrics: dict | None, now: datetime) -> dict:
+    """One of the caller's sessions as the history list and the drive page show it."""
+    state = derive_state(
+        ended_at=row.ended_at, frames_expected=row.frames_expected, frames_received=row.frames_received,
+        started_at=row.started_at, last_frame_received_at=row.last_frame_received_at, now=now,
+    )
+    return {
+        "source_session": row.source_session, "device_id": row.device_id, "mode": row.mode,
+        "started_at": row.started_at, "ended_at": row.ended_at,
+        "state": state.state, "completeness_pct": state.completeness_pct,
+        "vehicle_id": row.vehicle_id, "vehicle_name": vehicle_name,
+        "summary": _headline(metrics) if metrics else None,
+    }
+
+
+def _sessions_with_names(db: Session):
+    return (
+        db.query(RecordingSession, Vehicle.name, SessionSummary.metrics)
+        .outerjoin(Vehicle, Vehicle.id == RecordingSession.vehicle_id)
+        .outerjoin(SessionSummary, SessionSummary.session_pk == RecordingSession.id)
+    )
 
 
 @router.get("/sessions", response_model=list[AppSessionOut])
 def my_sessions(
     limit: int = Query(30, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    vehicle_id: int | None = Query(None, description="only this vehicle's sessions"),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
@@ -298,31 +326,25 @@ def my_sessions(
     its vehicle's name and, once drive-summary has written it, a summary headline."""
     if user.sub is None:
         return []
+    query = _sessions_with_names(db).filter(RecordingSession.user_sub == user.sub)
+    if vehicle_id is not None:
+        query = query.filter(RecordingSession.vehicle_id == vehicle_id)
     rows = (
-        db.query(RecordingSession, Vehicle.name, SessionSummary.metrics)
-        .outerjoin(Vehicle, Vehicle.id == RecordingSession.vehicle_id)
-        .outerjoin(SessionSummary, SessionSummary.session_pk == RecordingSession.id)
-        .filter(RecordingSession.user_sub == user.sub)
-        .order_by(RecordingSession.started_at.desc().nulls_last(), RecordingSession.id.desc())
+        query.order_by(RecordingSession.started_at.desc().nulls_last(), RecordingSession.id.desc())
         .offset(offset)
         .limit(limit)
         .all()
     )
     now = datetime.now(tz=UTC)
-    out = []
-    for row, vehicle_name, metrics in rows:
-        state = derive_state(
-            ended_at=row.ended_at, frames_expected=row.frames_expected, frames_received=row.frames_received,
-            started_at=row.started_at, last_frame_received_at=row.last_frame_received_at, now=now,
-        )
-        out.append({
-            "source_session": row.source_session, "device_id": row.device_id, "mode": row.mode,
-            "started_at": row.started_at, "ended_at": row.ended_at,
-            "state": state.state, "completeness_pct": state.completeness_pct,
-            "vehicle_id": row.vehicle_id, "vehicle_name": vehicle_name,
-            "summary": _headline(metrics) if metrics else None,
-        })
-    return out
+    return [_session_out(row, vehicle_name, metrics, now) for row, vehicle_name, metrics in rows]
+
+
+@router.get("/sessions/{source_session}", response_model=AppSessionOut)
+def my_session(source_session: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """One of the caller's sessions as the history list shows it; 404 for anyone else's."""
+    row = _my_session(db, user, source_session)
+    _, vehicle_name, metrics = _sessions_with_names(db).filter(RecordingSession.id == row.id).one()
+    return _session_out(row, vehicle_name, metrics, datetime.now(tz=UTC))
 
 
 # ── tracks: shared by everyone (a track is a place); found and added from OSM ──

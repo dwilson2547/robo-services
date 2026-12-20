@@ -272,8 +272,50 @@ def test_history_lists_the_callers_sessions_newest_first_with_headlines(setup):
     newest, oldest = sessions
     assert (newest["state"], newest["summary"], newest["vehicle_name"]) == ("complete", None, None)
     assert (oldest["state"], oldest["completeness_pct"], oldest["vehicle_name"]) == ("incomplete", 90.0, "Impala")
-    assert oldest["summary"] == {"distance_km": 7.4, "duration_s": 600, "moving_s": 500, "avg_moving_kph": 48.7, "max_kph": 78.0}
+    assert oldest["summary"] == {"distance_km": 7.4, "duration_s": 600, "moving_s": 500, "avg_moving_kph": 48.7,
+                                 "max_kph": 78.0, "road": None}
     assert [s["source_session"] for s in client.get("/api/app/sessions?limit=1&offset=1", headers=bearer("sub-a")).json()] == ["1"]
+    # one car's drives only; a car with none, or someone else's, gives an empty list
+    assert [s["source_session"] for s in client.get(f"/api/app/sessions?vehicle_id={vid}", headers=bearer("sub-a")).json()] == ["1"]
+    assert client.get(f"/api/app/sessions?vehicle_id={vid + 99}", headers=bearer("sub-a")).json() == []
+    setup.update(email="b@example.com")
+    assert client.get(f"/api/app/sessions?vehicle_id={vid}", headers=bearer("sub-b")).json() == []
+
+
+def test_one_session_is_served_to_its_owner_with_its_road_shares(setup):
+    """The drive page opens from a link, so it reads one session, not the whole list."""
+    setup.update(email="a@example.com")
+    me = client.get("/api/app/me", headers=bearer("sub-a")).json()
+    with engine.begin() as c:
+        vid = c.execute(text("INSERT INTO vehicles (user_id, name) VALUES (:u, 'Impala') RETURNING id"), {"u": me["id"]}).scalar()
+        pk = c.execute(text("INSERT INTO sessions (source_session, device_id, user_sub, vehicle_id, started_at,"
+                            " last_frame_received_at) VALUES ('41', 'p', 'sub-a', :v, now() - interval '5 minutes', now())"
+                            " RETURNING id"), {"v": vid}).scalar()
+    one = client.get("/api/app/sessions/41", headers=bearer("sub-a")).json()
+    assert (one["source_session"], one["vehicle_name"], one["state"], one["summary"]) == ("41", "Impala", "open", None)
+    with engine.begin() as c:
+        c.execute(text("INSERT INTO session_summaries (session_pk, version, frames_used, frames_received, metrics) VALUES"
+                       " (:p, 9, 9, 9, '{\"distance_km\": {\"gps\": 3.0}, \"road\": {\"axis\": \"z\", \"rated_km\": 2.5,"
+                       " \"km_by_level\": {\"1\": 2.0, \"4\": 0.5}}}')"), {"p": pk})
+    road = client.get("/api/app/sessions/41", headers=bearer("sub-a")).json()["summary"]["road"]
+    assert road == {"rated_km": 2.5, "km_by_level": {"1": 2.0, "4": 0.5}}
+    listed = client.get("/api/app/sessions", headers=bearer("sub-a")).json()[0]["summary"]["road"]
+    assert listed == road
+    setup.update(email="b@example.com")
+    assert client.get("/api/app/sessions/41", headers=bearer("sub-b")).status_code == 404
+    assert client.get("/api/app/sessions/nope", headers=bearer("sub-a")).status_code == 404
+    assert client.get("/api/app/sessions/41").status_code == 401
+
+
+def test_a_drive_without_the_imu_has_no_road_shares(setup):
+    setup.update(email="a@example.com")
+    client.get("/api/app/me", headers=bearer("sub-a"))
+    with engine.begin() as c:
+        pk = c.execute(text("INSERT INTO sessions (source_session, device_id, user_sub) VALUES ('42', 'p', 'sub-a')"
+                            " RETURNING id")).scalar()
+        c.execute(text("INSERT INTO session_summaries (session_pk, version, frames_used, frames_received, metrics) VALUES"
+                       " (:p, 9, 1, 1, '{\"road\": {\"axis\": null, \"rated_km\": 0, \"km_by_level\": {}}}')"), {"p": pk})
+    assert client.get("/api/app/sessions/42", headers=bearer("sub-a")).json()["summary"]["road"] is None
 
 
 def test_track_comes_from_vehicle_state_for_the_owner_only(setup, monkeypatch):
