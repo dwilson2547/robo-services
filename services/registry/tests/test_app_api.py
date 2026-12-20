@@ -285,7 +285,8 @@ def test_track_comes_from_vehicle_state_for_the_owner_only(setup, monkeypatch):
         c.execute(text("CREATE SCHEMA IF NOT EXISTS telemetry; DROP TABLE IF EXISTS telemetry.vehicle_state;"
                        " CREATE TABLE telemetry.vehicle_state (t timestamptz, source_session text, device_id text,"
                        " lat float, lon float, speed_kph float, gps_speed_kph float, rpm float, throttle_pct float,"
-                       " brake_on bool, gear float, prndl text, brake_kpa float, heading_deg float, gyro_mean jsonb)"))
+                       " brake_on bool, gear float, prndl text, brake_kpa float, heading_deg float, gyro_mean jsonb,"
+                       " imu_samples int, imu_up jsonb, accel_cov jsonb, accel_peaks jsonb)"))
         c.execute(text("INSERT INTO telemetry.vehicle_state VALUES"
                        " ('2026-11-03 22:37:25+00', '77', 'phone-1', 42.5, -83.0, 0, 1, 750.25, 0, true, 15, 'P', 101.37, null, null),"
                        " ('2026-11-03 22:37:26+00', '77', 'phone-1', null, null, 5, null, 800, 3, false, 1, 'D', 7.8, null, null),"
@@ -293,10 +294,10 @@ def test_track_comes_from_vehicle_state_for_the_owner_only(setup, monkeypatch):
                        " ('2026-11-03 22:37:25+00', '77', 'phone-2', 1, 1, 1, 1, 1, 1, false, 1, 'D', 1, null, null)"))
     track = client.get("/api/app/sessions/77/track", headers=bearer("sub-a")).json()
     assert track["columns"] == ["s", "lat", "lon", "speed_kph", "rpm", "throttle_pct", "brake_on", "gear", "prndl",
-                                "brake_kpa", "lon_g", "lat_g"]
-    assert track["rows"] == [  # CAN speed first, else GPS; rows without a fix are left out; no IMU, no g
-        [0.0, 42.5, -83.0, 0.0, 750.2, 0.0, True, 15.0, "P", 101.4, None, None],
-        [2.0, 42.501, -83.0, 20.0, None, None, None, None, None, None, None, None],
+                                "brake_kpa", "lon_g", "lat_g", "road", "rough"]
+    assert track["rows"] == [  # CAN speed first, else GPS; rows without a fix are left out; no IMU: no g, no road
+        [0.0, 42.5, -83.0, 0.0, 750.2, 0.0, True, 15.0, "P", 101.4, None, None, None, None],
+        [2.0, 42.501, -83.0, 20.0, None, None, None, None, None, None, None, None, None, None],
     ]
     setup.update(email="b@example.com")
     assert client.get("/api/app/sessions/77/track", headers=bearer("sub-b")).status_code == 404
@@ -363,7 +364,8 @@ def test_track_carries_g_signed_from_the_gps_heading(setup, monkeypatch):
         c.execute(text("CREATE SCHEMA IF NOT EXISTS telemetry; DROP TABLE IF EXISTS telemetry.vehicle_state;"
                        " CREATE TABLE telemetry.vehicle_state (t timestamptz, source_session text, device_id text,"
                        " lat float, lon float, speed_kph float, gps_speed_kph float, rpm float, throttle_pct float,"
-                       " brake_on bool, gear float, prndl text, brake_kpa float, heading_deg float, gyro_mean jsonb)"))
+                       " brake_on bool, gear float, prndl text, brake_kpa float, heading_deg float, gyro_mean jsonb,"
+                       " imu_samples int, imu_up jsonb, accel_cov jsonb, accel_peaks jsonb)"))
         c.execute(text("INSERT INTO telemetry.vehicle_state (t, source_session, device_id, lat, lon, speed_kph,"
                        " gps_speed_kph, heading_deg, gyro_mean) VALUES (:t, '78', 'phone-1', :lat, :lon, :kph, :kph,"
                        " :heading, CAST(:gyro AS jsonb))"), values)
@@ -376,3 +378,80 @@ def test_track_carries_g_signed_from_the_gps_heading(setup, monkeypatch):
     assert rows[2.0]["lon_g"] == round((42.8 - 50) / 3.6 / 2 / 9.80665, 2)
     assert rows[4.0]["lon_g"] == round((50 - 42.8) / 3.6 / 2 / 9.80665, 2)  # its neighbour 3 had no fix
     assert rows[0.0]["lon_g"] is None and rows[0.0]["lat_g"] == 0.0
+
+
+def _vehicle(sub="sub-a"):
+    return client.post("/api/app/vehicles", json={"name": "Car"}, headers=bearer(sub)).json()["id"]
+
+
+def test_road_scales_are_the_owners_and_change_one_at_a_time(setup):
+    setup.update(email="a@example.com")
+    vid = _vehicle()
+    url = f"/api/app/vehicles/{vid}/road-scales"
+    assert client.get(url, headers=bearer()).json() == []
+    client.post(url, json={"valid_from": "2027-02-01T00:00:00Z", "scale": 1.3333, "note": "hard mount"}, headers=bearer())
+    got = client.post(url, json={"valid_from": "2026-01-01T00:00:00", "scale": 0.8}, headers=bearer())  # no zone: UTC
+    assert got.status_code == 200
+    assert [(s["valid_from"], s["scale"], s["note"]) for s in got.json()] == [
+        ("2026-01-01T00:00:00Z", 0.8, None), ("2027-02-01T00:00:00Z", 1.333, "hard mount")]  # oldest first, both kept
+    same = client.post(url, json={"valid_from": "2026-01-01T00:00:00Z", "scale": 2}, headers=bearer()).json()
+    assert [s["scale"] for s in same] == [2.0, 1.333]  # the same time: changed, not added
+    for bad in (0, -1, 0.1, 6):
+        assert client.post(url, json={"valid_from": "2026-06-01T00:00:00Z", "scale": bad}, headers=bearer()).status_code == 422
+    left = client.delete(f"{url}/{same[0]['id']}", headers=bearer()).json()
+    assert [s["scale"] for s in left] == [1.333]
+    assert client.delete(f"{url}/{same[0]['id']}", headers=bearer()).status_code == 404
+    setup.update(email="b@example.com")
+    other = _vehicle("sub-b")
+    assert client.get(url, headers=bearer("sub-b")).status_code == 404
+    assert client.post(url, json={"valid_from": "2026-06-01T00:00:00Z", "scale": 2}, headers=bearer("sub-b")).status_code == 404
+    assert client.delete(f"{url}/{left[0]['id']}", headers=bearer("sub-b")).status_code == 404
+    # someone else's scale id under one's own vehicle is not found either
+    assert client.delete(f"/api/app/vehicles/{other}/road-scales/{left[0]['id']}", headers=bearer("sub-b")).status_code == 404
+    setup.update(email="a@example.com")
+    assert [s["scale"] for s in client.get(url, headers=bearer()).json()] == [1.333]
+    client.delete(f"/api/app/vehicles/{vid}", headers=bearer())
+    with engine.begin() as c:
+        assert c.execute(text("SELECT count(*) FROM vehicle_road_scales")).scalar() == 0  # gone with the vehicle
+
+
+def test_track_carries_the_road_on_the_scale_from_the_drives_start(setup, monkeypatch):
+    """60 s at 50 km/h, a 1.5 m/s2 jolt a second: Good (2) as read; on scale 2, 3.0, Very rough (5).
+    A scale from after the drive started doesn't apply to it."""
+    import json
+    from datetime import UTC, datetime, timedelta
+
+    setup.update(email="a@example.com")
+    client.get("/api/app/me", headers=bearer("sub-a"))
+    vid = _vehicle()
+    monkeypatch.setattr(settings, "timescale_database_url", URL)
+    t0 = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    up = json.dumps({"x": 0.0, "y": 0.0, "z": 1.0})
+    cov = json.dumps({"xx": 0.1, "yy": 0.1, "zz": 0.1, "xy": 0.0, "xz": 0.0, "yz": 0.0})
+    peaks = json.dumps([{"x": 0.0, "y": 0.0, "z": 1.5, "ms": 500}])
+    values = [{"t": t0 + timedelta(seconds=i), "lat": 10.0 + i * 1e-4, "up": up, "cov": cov, "peaks": peaks}
+              for i in range(60)]
+    with engine.begin() as c:
+        c.execute(text("INSERT INTO sessions (source_session, device_id, user_sub, vehicle_id, started_at)"
+                       " VALUES ('79', 'phone-1', 'sub-a', :vid, :t0)"), {"vid": vid, "t0": t0})
+        c.execute(text("CREATE SCHEMA IF NOT EXISTS telemetry; DROP TABLE IF EXISTS telemetry.vehicle_state;"
+                       " CREATE TABLE telemetry.vehicle_state (t timestamptz, source_session text, device_id text,"
+                       " lat float, lon float, speed_kph float, gps_speed_kph float, rpm float, throttle_pct float,"
+                       " brake_on bool, gear float, prndl text, brake_kpa float, heading_deg float, gyro_mean jsonb,"
+                       " imu_samples int, imu_up jsonb, accel_cov jsonb, accel_peaks jsonb)"))
+        c.execute(text("INSERT INTO telemetry.vehicle_state (t, source_session, device_id, lat, lon, speed_kph,"
+                       " gps_speed_kph, imu_samples, imu_up, accel_cov, accel_peaks) VALUES (:t, '79', 'phone-1', :lat,"
+                       " 20.0, 50, 50, 50, CAST(:up AS jsonb), CAST(:cov AS jsonb), CAST(:peaks AS jsonb))"), values)
+
+    def middle():
+        track = client.get("/api/app/sessions/79/track", headers=bearer("sub-a")).json()
+        r = dict(zip(track["columns"], track["rows"][30]))
+        return r["road"], r["rough"]
+
+    assert middle() == (2, 1.5)
+    later = {"valid_from": (t0 + timedelta(minutes=1)).isoformat(), "scale": 3.0}
+    client.post(f"/api/app/vehicles/{vid}/road-scales", json=later, headers=bearer())
+    assert middle() == (2, 1.5)  # from after this drive started
+    client.post(f"/api/app/vehicles/{vid}/road-scales",
+                json={"valid_from": (t0 - timedelta(days=1)).isoformat(), "scale": 2.0}, headers=bearer())
+    assert middle() == (5, 3.0)

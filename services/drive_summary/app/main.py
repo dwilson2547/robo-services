@@ -2,8 +2,10 @@
 
 Once a minute: sessions that have ended (or gone 30 min without an end) and have
 had no frame for 2 min, with no summary yet, an older metrics version, or more
-frames received since theirs was computed. Sessions without vehicle_state rows
-(recorded before frames were tagged) are skipped, and only reported once.
+frames received since theirs was computed, or a summary whose road scale is no longer the
+vehicle's (vehicle_road_scales, the latest from on or before the drive's start; 1.0 without
+one). Sessions without vehicle_state rows (recorded before frames were tagged) are skipped,
+and only reported once.
 """
 
 from __future__ import annotations
@@ -26,15 +28,22 @@ ROW_COLUMNS = (
     "coolant_c", "oil_temp_c", "throttle_pct", "steering_deg", "lat", "lon", "gps_speed_kph", "heading_deg", "gps_fixes",
     "wheel_fl_kph", "wheel_fr_kph", "wheel_rl_kph", "wheel_rr_kph",
     "gyro_mean", "imu_filled_in_frame", "complete", "received_at", "written_at",
+    "imu_samples", "imu_up", "accel_cov", "accel_peaks",  # road.py
 )
 
 PENDING = """
 SELECT s.id, s.source_session, s.device_id, s.frames_expected, s.frames_received, s.ended_at,
-       ss.computed_at, (ss.metrics -> 'processing' ->> 'summary_after_end_s')::float
+       ss.computed_at, (ss.metrics -> 'processing' ->> 'summary_after_end_s')::float, coalesce(rs.scale, 1.0)
 FROM sessions s LEFT JOIN session_summaries ss ON ss.session_pk = s.id
+LEFT JOIN LATERAL (
+  SELECT v.scale FROM vehicle_road_scales v
+  WHERE v.vehicle_id = s.vehicle_id AND v.valid_from <= coalesce(s.started_at, s.created_at)
+  ORDER BY v.valid_from DESC LIMIT 1
+) rs ON true
 WHERE (s.ended_at IS NOT NULL OR s.last_frame_received_at < now() - interval '30 minutes')
   AND (s.last_frame_received_at IS NULL OR s.last_frame_received_at < now() - interval '2 minutes')
-  AND (ss.session_pk IS NULL OR ss.version < %(version)s OR ss.frames_received <> s.frames_received)
+  AND (ss.session_pk IS NULL OR ss.version < %(version)s OR ss.frames_received <> s.frames_received
+       OR (ss.metrics ? 'road' AND (ss.metrics -> 'road' ->> 'scale')::float IS DISTINCT FROM coalesce(rs.scale, 1.0)))
 ORDER BY s.id
 """
 
@@ -71,7 +80,7 @@ def summarise_pending(reg_conn, ts_conn, schema: str = "telemetry", table: str =
         cur.execute(PENDING, {"version": VERSION})
         pending = cur.fetchall()
     written = []
-    for pk, session, device, expected, received, ended_at, previous_at, after_end_s in pending:
+    for pk, session, device, expected, received, ended_at, previous_at, after_end_s, road_scale in pending:
         rows = session_rows(ts_conn, schema, table, session, device)
         if not rows:
             if pk not in no_rows:
@@ -79,7 +88,8 @@ def summarise_pending(reg_conn, ts_conn, schema: str = "telemetry", table: str =
                 no_rows.add(pk)
             continue
         metrics = summarise(rows, frames_received=received,
-                            completeness_pct=completeness(expected, received, ended_at is not None))
+                            completeness_pct=completeness(expected, received, ended_at is not None),
+                            road_scale=float(road_scale))
         if not metrics.get("empty"):
             # the first summary marks when the drive was ready; a recompute keeps that time
             metrics["processing"] = processing(rows, ended_at=ended_at, after_end_s=after_end_s,

@@ -172,6 +172,17 @@ def test_a_stop_does_not_lower_the_road_a_hit_is_compared_with():
     assert road(rows).hits == []
 
 
+def test_the_scale_brings_a_car_to_the_baseline_index_levels_and_hits():
+    peaks = [1.5] * 60
+    peaks[30] = 4.0  # 0.41 g as read: under the hit floor
+    as_read = road(drive(peaks))
+    assert as_read.scale == 1.0 and as_read.level[10] == 2 and as_read.hits == []
+    scaled = road(drive(peaks), scale=2.0)  # a car whose mount reads half the baseline's jolts
+    assert scaled.scale == 2.0
+    assert scaled.index[10] == pytest.approx(3.0) and scaled.level[10] == 5
+    assert [h.row for h in scaled.hits] == [30] and scaled.hits[0].peak_g == pytest.approx(8.0 / G)
+
+
 def test_the_registry_copy_is_the_same_file():
     here = Path(__file__).resolve().parents[1] / "app" / "road.py"
     there = Path(__file__).resolve().parents[2] / "registry" / "app" / "services" / "road.py"

@@ -32,12 +32,13 @@ def test_pass_summarises_settled_sessions_once_and_again_when_frames_arrive():
                   " speed_kph float, rpm float, brake_on bool, brake_kpa float, gear float, prndl text, odometer_km float,"
                   " coolant_c float, oil_temp_c float, throttle_pct float, steering_deg float, lat float, lon float,"
                   " gps_speed_kph float, heading_deg float, gps_fixes int, gyro_mean jsonb, imu_filled_in_frame int, complete bool,"
-                  " received_at timestamptz, written_at timestamptz)")
+                  " received_at timestamptz, written_at timestamptz, imu_samples int, imu_up jsonb, accel_cov jsonb,"
+                  " accel_peaks jsonb, wheel_fl_kph float, wheel_fr_kph float, wheel_rl_kph float, wheel_rr_kph float)")
         for i in range(3):
             t = now - timedelta(minutes=6) + timedelta(seconds=i)
             # frame i ends at t + 1 s, reaches kreceiver 2 s later and is written 0.5 s after that
             c.execute("INSERT INTO telemetry.vs_pass VALUES (%s, 'done', 'p', %s, 20, 900, false, 0, 1, 'D', 5, 80, null, 10, 0,"
-                      " 42, -83, 20, 90, 1, %s, 0, true, %s, %s)",
+                      " 42, -83, 20, 90, 1, %s, 0, true, %s, %s, null, null, null, null, null, null, null, null)",
                       (t, int(t.timestamp() * 1e6), Json({"x": 0, "y": 0, "z": 0}), t + timedelta(seconds=3),
                        t + timedelta(seconds=3.5)))
 
@@ -59,3 +60,57 @@ def test_pass_summarises_settled_sessions_once_and_again_when_frames_arrive():
     with reg, reg.cursor() as c:  # the recompute keeps when the drive was first ready
         c.execute("SELECT metrics->'processing'->>'summary_after_end_s' FROM session_summaries")
         assert float(c.fetchone()[0]) == proc["summary_after_end_s"]
+
+
+def test_a_road_scale_change_recomputes_the_drives_it_covers_once():
+    import psycopg2
+    from psycopg2.extras import Json
+
+    from app.main import summarise_pending
+
+    reg = psycopg2.connect(REG)
+    ts = psycopg2.connect(host=TS, port=int(os.environ.get("TEST_TIMESCALE_PORT", "5432")), dbname="postgres", user="postgres")
+    now = datetime.now(UTC)
+    start = now - timedelta(minutes=10)
+    with reg, reg.cursor() as c:
+        c.execute("TRUNCATE sessions, vehicles, users RESTART IDENTITY CASCADE")
+        c.execute("INSERT INTO users (name, email) VALUES ('a', 'a@example.com')")
+        c.execute("INSERT INTO vehicles (user_id, name) VALUES (1, 'car')")
+        c.execute("INSERT INTO sessions (source_session, device_id, vehicle_id, started_at, frames_expected, frames_received,"
+                  " ended_at, last_frame_received_at) VALUES ('d', 'p', 1, %s, 60, 60, %s, %s)", (start, start, start))
+    with ts, ts.cursor() as c:
+        c.execute("CREATE SCHEMA IF NOT EXISTS telemetry; DROP TABLE IF EXISTS telemetry.vs_road")
+        c.execute("CREATE TABLE telemetry.vs_road (t timestamptz, source_session text, device_id text, frame_base_us bigint,"
+                  " speed_kph float, rpm float, brake_on bool, brake_kpa float, gear float, prndl text, odometer_km float,"
+                  " coolant_c float, oil_temp_c float, throttle_pct float, steering_deg float, lat float, lon float,"
+                  " gps_speed_kph float, heading_deg float, gps_fixes int, gyro_mean jsonb, imu_filled_in_frame int, complete bool,"
+                  " received_at timestamptz, written_at timestamptz, imu_samples int, imu_up jsonb, accel_cov jsonb,"
+                  " accel_peaks jsonb, wheel_fl_kph float, wheel_fr_kph float, wheel_rl_kph float, wheel_rr_kph float)")
+        for i in range(60):
+            t = start + timedelta(seconds=i)
+            c.execute("INSERT INTO telemetry.vs_road VALUES (%s, 'd', 'p', %s, 50, 1500, false, 0, 3, 'D', 5, 80, null, 10, 0,"
+                      " %s, 20, 50, 90, 1, %s, 0, true, %s, %s, 50, %s, %s, %s, null, null, null, null)",
+                      (t, int(t.timestamp() * 1e6), 10.0 + i * 1e-4, Json({"x": 0, "y": 0, "z": 0}), t, t,
+                       Json({"x": 0, "y": 0, "z": 1}), Json({"xx": 0.1, "yy": 0.1, "zz": 0.1, "xy": 0, "xz": 0, "yz": 0}),
+                       Json([{"x": 0, "y": 0, "z": 1.5, "ms": 500}])))
+
+    def road():
+        with reg, reg.cursor() as c:
+            c.execute("SELECT metrics->'road' FROM session_summaries")
+            return c.fetchone()[0]
+
+    assert len(summarise_pending(reg, ts, table="vs_road")) == 1
+    assert (road()["scale"], road()["median_rough"]) == (1.0, 1.5)  # no scale: the baseline
+    with reg, reg.cursor() as c:  # a scale from after the drive started: not this drive's
+        c.execute("INSERT INTO vehicle_road_scales (vehicle_id, valid_from, scale) VALUES (1, %s, 3.0)", (now,))
+    assert summarise_pending(reg, ts, table="vs_road") == []
+    with reg, reg.cursor() as c:
+        c.execute("INSERT INTO vehicle_road_scales (vehicle_id, valid_from, scale) VALUES (1, %s, 2.0)",
+                  (start - timedelta(days=1),))
+    assert len(summarise_pending(reg, ts, table="vs_road")) == 1
+    assert (road()["scale"], road()["median_rough"]) == (2.0, 3.0)
+    assert summarise_pending(reg, ts, table="vs_road") == []  # once
+    with reg, reg.cursor() as c:
+        c.execute("DELETE FROM vehicle_road_scales")
+    assert len(summarise_pending(reg, ts, table="vs_road")) == 1  # back on the baseline
+    assert road()["scale"] == 1.0

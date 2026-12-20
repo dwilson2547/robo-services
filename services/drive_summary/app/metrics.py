@@ -18,22 +18,28 @@ adjusted by "Drive 1 findings"). Pure: rows in, metrics dict out.
   wheels against rear (the axle-pair differential: wheelspin / lockup) and the wheels
   against GPS ground speed. Honest limit: rows are 1 s, wheel speeds 20.5 Hz native, so
   sub-second lockup shows up damped; event detection, not measurement.
+- Road roughness (version 9, road.py, plan docs/plans/2026-12-19-road-quality.md): rated
+  distance per level 1-5, the roughest 500 m and the hits, on the baseline scale through the
+  vehicle's road scale (the caller passes it in).
 """
 
 from __future__ import annotations
 
 import math
+import statistics
 from datetime import datetime
 from typing import Any
 
+from . import road as road_quality
 from .gforce import g_forces
 
-VERSION = 8  # 2: GPS distance only while moving (parked GPS drift added ~50 m in 40 s); 3: processing;
+VERSION = 9  # 2: GPS distance only while moving (parked GPS drift added ~50 m in 40 s); 3: processing;
 #             4: lateral about the drive's yaw axis, signed: peaks_g lateral_left / lateral_right;
 #             5: the axis check allows a phone GPS heading 1-3 s late (4 dropped lateral on 9 such drives);
 #             6: corners and hard-braking runs with locations and speeds; the yaw fit kept in quality;
 #             7: wheel slip (front-minus-rear, and wheels against GPS) when the vehicle has wheel roles;
-#             8: the summary's row query carries the wheel speeds (7's were computed without them)
+#             8: the summary's row query carries the wheel speeds (7's were computed without them);
+#             9: road roughness (road.py), on the vehicle's road scale
 FRAME_S = 1.0  # the phone's frames are 1 s long
 MOVING_KPH = 1.0
 GPS_GAP_S = 5.0
@@ -44,6 +50,8 @@ CORNER_MIN_S = 2.0  # a one-interval run is a bump or a glitch, not a corner
 CORNER_MIN_HEADING_DEG = 5.0  # the GPS heading must agree the car turned (None without GPS: not checked)
 HIGH_RPM = 4000.0
 WHEELS = ("wheel_fl_kph", "wheel_fr_kph", "wheel_rl_kph", "wheel_rr_kph")
+ROUGHEST_M = 500.0  # the roughest stretch reported: at least this long ...
+ROUGHEST_MAX_M = 750.0  # ... and no longer, so it doesn't bridge a gap in the rows
 ROLE_COLUMNS = ("speed_kph", "rpm", "throttle_pct", "brake_on", "brake_kpa", "gear", "steering_deg",
                 "odometer_km", "coolant_c", "oil_temp_c", "prndl", *WHEELS)
 
@@ -192,8 +200,69 @@ def _span(values: list[float]) -> dict[str, float | None] | None:
     return {"start": _r(vals[0], 1), "max": _r(max(vals), 1), "end": _r(vals[-1], 1)}
 
 
+def _roughest(rows: list[dict[str, Any]], rd: road_quality.Road, ts: list[float]) -> dict[str, Any] | None:
+    """The stretch of rated rows, ROUGHEST_M to ROUGHEST_MAX_M long, with the highest mean
+    smoothed index; its location is the rated row with a fix nearest its middle."""
+    rated = [i for i, x in enumerate(rd.rough) if x is not None]
+    prefix = [0.0]
+    for i in rated:
+        prefix.append(prefix[-1] + rd.rough[i])
+    best, b = None, 0
+    for a in range(len(rated)):
+        b = max(b, a)
+        while b < len(rated) and rd.dist_m[rated[b]] - rd.dist_m[rated[a]] < ROUGHEST_M:
+            b += 1
+        if b == len(rated):
+            break
+        if rd.dist_m[rated[b]] - rd.dist_m[rated[a]] <= ROUGHEST_MAX_M:
+            mean = (prefix[b + 1] - prefix[a]) / (b + 1 - a)
+            if best is None or mean > best[0]:
+                best = (mean, a, b)
+    if best is None:
+        return None
+    mean, a, b = best
+    mid = (rd.dist_m[rated[a]] + rd.dist_m[rated[b]]) / 2
+    fixed = [i for i in rated[a:b + 1] if rows[i].get("lat") is not None and rows[i].get("lon") is not None]
+    at = min(fixed, key=lambda i: abs(rd.dist_m[i] - mid)) if fixed else None
+    return {
+        "start_s": _r(ts[rated[a]] - ts[0], 1), "end_s": _r(ts[rated[b]] - ts[0], 1),
+        "length_m": _r(rd.dist_m[rated[b]] - rd.dist_m[rated[a]], 0),
+        "lat": _r(rows[at]["lat"], 6) if at is not None else None,
+        "lon": _r(rows[at]["lon"], 6) if at is not None else None,
+        "mean_rough": _r(mean, 2), "level": road_quality.level_of(mean),
+    }
+
+
+def _road(rows: list[dict[str, Any]], ts: list[float], interval: float,
+          yaw_axis: tuple[float, float, float] | None, scale: float) -> dict[str, Any]:
+    rd = road_quality.road(rows, yaw_axis, scale)
+    km = {str(lv): 0.0 for lv in range(1, 6)}
+    for r, lv in zip(rows, rd.level):
+        if lv is not None:
+            km[str(lv)] += max(_speed(r) or 0.0, 0.0) * interval / 3600
+    rough = [x for x in rd.rough if x is not None]
+    hits = []
+    for h in rd.hits:
+        pos = road_quality.hit_position(rows, h)
+        hits.append({"s": _r(ts[h.row] - ts[0] + h.ms / 1000, 1),
+                     "lat": _r(pos[0], 6) if pos else None, "lon": _r(pos[1], 6) if pos else None,
+                     "peak_g": _r(h.peak_g, 2), "kph": _r(h.kph, 1)})
+    return {
+        "axis": rd.source,  # "quaternion", "yaw", or null: no vertical axis, nothing rated
+        "scale": scale,
+        "k": road_quality.K,
+        "bands": list(road_quality.BANDS),
+        "bands_version": road_quality.BANDS_VERSION,
+        "rated_km": _r(sum(km.values())),
+        "km_by_level": {k: _r(v) for k, v in km.items()},
+        "median_rough": _r(statistics.median(rough), 2) if rough else None,
+        "roughest_500m": _roughest(rows, rd, ts),
+        "hits": hits,
+    }
+
+
 def summarise(rows: list[dict[str, Any]], *, frames_received: int | None = None,
-              completeness_pct: float | None = None) -> dict[str, Any]:
+              completeness_pct: float | None = None, road_scale: float = 1.0) -> dict[str, Any]:
     rows = sorted(rows, key=lambda r: r["t"])
     if not rows:
         return {"version": VERSION, "empty": True}
@@ -293,6 +362,7 @@ def summarise(rows: list[dict[str, Any]], *, frames_received: int | None = None,
         "corners": _corners(rows, lat_g, interval, gf.signed),
         "braking_events": _braking_events(rows, lon_g, interval),
         "wheel_slip": _wheel_slip(rows),
+        "road": _road(rows, ts, interval, gf.yaw_axis, road_scale),
         "peaks_g": {
             "braking": _r(min(lon_vals, default=None)),
             "acceleration": _r(max(lon_vals, default=None)),
@@ -370,5 +440,6 @@ def one_line(source_session: str, m: dict[str, Any]) -> str:
         f"{m['stops']} stops, {m['brakes']['applications']} brake applications, {m['shifts']} shifts, "
         f"events {m['events']['hard_braking']}/{m['events']['hard_acceleration']}/{m['events']['sharp_cornering']} "
         f"(brake/accel/corner), {len(m['corners'])} corners, "
+        f"road {m['road']['rated_km']} km rated, median {m['road']['median_rough']}, {len(m['road']['hits'])} hits, "
         f"quality {m['quality']['frames_used']}/{m['quality']['frames_received']} frames"
     )

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -39,6 +39,30 @@ class DbcChoice(BaseModel):
     id: int
     name: str
     notes: str | None
+
+
+class RoadScaleIn(BaseModel):
+    """A vehicle's road scale (road.py) from `valid_from` on; a time without a zone is UTC."""
+
+    valid_from: datetime
+    scale: float = Field(ge=0.2, le=5.0)
+    note: str | None = Field(default=None, max_length=500)
+
+    @field_validator("valid_from")
+    @classmethod
+    def _utc(cls, t: datetime) -> datetime:
+        return t if t.tzinfo is not None else t.replace(tzinfo=UTC)
+
+    @field_validator("scale")
+    @classmethod
+    def _round(cls, x: float) -> float:
+        return round(x, 3)
+
+
+class RoadScaleOut(RoadScaleIn):
+    id: int
+
+    model_config = {"from_attributes": True}
 
 
 class VehicleOut(VehicleIn):

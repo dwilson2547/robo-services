@@ -1,4 +1,6 @@
 import math
+
+import pytest
 from datetime import UTC, datetime, timedelta
 
 from app.metrics import ROLE_COLUMNS, VERSION, haversine_km, one_line, processing, summarise
@@ -12,7 +14,8 @@ def test_the_row_query_feeds_every_role_the_metrics_read():
     # from rows that had none. Version 8 exists to recompute them; this keeps the two lists together.
     from app.main import ROW_COLUMNS
     assert set(ROLE_COLUMNS) <= set(ROW_COLUMNS)
-    assert VERSION >= 8
+    assert {"imu_samples", "imu_up", "accel_cov", "accel_peaks", "gps_fixes"} <= set(ROW_COLUMNS)  # road.py
+    assert VERSION >= 9
 
 
 def row(i, speed, **kw):
@@ -210,3 +213,41 @@ def test_left_and_right_peaks_when_gps_headings_set_the_sign():
     assert m["peaks_g"]["lateral_left"] == round(lat(20), 3)
     assert m["peaks_g"]["lateral"] == round(lat(20), 3)
     assert m["events"]["sharp_cornering"] == 3  # the three lefts (0.59 g); the rights are 0.36 g
+
+
+def bumpy(i, peak, kph=50.0):
+    """A row at kph with IMU: `peak` m/s2 straight up at 500 ms into the row."""
+    return row(i, kph, gps_speed_kph=kph, lat=10.0 + i * 1e-4, lon=20.0, gps_fixes=1, imu_samples=50,
+               imu_up={"x": 0.0, "y": 0.0, "z": 1.0},
+               accel_cov={"xx": 0.1, "yy": 0.1, "zz": 0.1, "xy": 0.0, "xz": 0.0, "yz": 0.0},
+               accel_peaks=[{"x": 0.0, "y": 0.0, "z": peak, "ms": 500}])
+
+
+def test_road_block_rated_distance_roughest_stretch_and_hits():
+    peaks = [1.0] * 60 + [3.0] * 60  # 833 m Smooth, then 833 m Very rough
+    peaks[20] = 9.0  # one hard hit on the smooth part
+    road = summarise([bumpy(i, p) for i, p in enumerate(peaks)])["road"]
+    assert (road["axis"], road["scale"], road["bands_version"]) == ("quaternion", 1.0, 1)
+    assert road["rated_km"] == 1.667 and road["median_rough"] == 2.0
+    assert road["km_by_level"] == {"1": 0.833, "2": 0.0, "3": 0.0, "4": 0.0, "5": 0.833}
+    worst = road["roughest_500m"]
+    assert (worst["start_s"], worst["mean_rough"], worst["level"]) == (60.0, 3.0, 5)
+    assert 500 <= worst["length_m"] <= 750 and worst["lat"] is not None
+    [hit] = road["hits"]
+    assert (hit["s"], hit["peak_g"], hit["kph"]) == (20.5, 0.92, 50.0)
+    assert hit["lat"] == pytest.approx(10.0 + 20.5e-4 - 0.5e-4)  # between the fixes, each mid-row
+
+
+def test_road_block_on_the_vehicles_scale():
+    peaks = [1.0] * 60 + [3.0] * 60
+    peaks[20] = 9.0
+    road = summarise([bumpy(i, p) for i, p in enumerate(peaks)], road_scale=0.5)["road"]
+    assert road["scale"] == 0.5 and road["median_rough"] == 1.0
+    assert road["hits"] == []  # 0.46 g on the baseline: not a hit
+
+
+def test_road_block_without_imu_rates_nothing():
+    road = summarise(drive())["road"]
+    assert road["axis"] == "yaw"  # the fallback axis, from the turn; still no jolts to rate
+    assert road["rated_km"] == 0.0 and road["median_rough"] is None
+    assert road["roughest_500m"] is None and road["hits"] == []

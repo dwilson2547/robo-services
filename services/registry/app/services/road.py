@@ -22,7 +22,11 @@ Pure: rows in, one value per row out. Plan: docs/plans/2026-12-19-road-quality.m
   joints count: things the car hit. A hit felt in two neighbouring rows is kept once.
   `hit_position` places it in time between the GPS fixes either side.
 
-One scale for every car in step 1: the Impala's, where it was calibrated.
+Per-car scale: `scale` multiplies every vertical peak before anything else, so the index, the
+levels and the hits are all on one baseline: the Impala with its dongle mounted as in December
+2026 (scale 1.0), where K, BANDS and the hit thresholds were set. Another car, or the same car
+after a mount or sensor change, gets the factor that brings its readings to that baseline. The
+registry keeps it per vehicle, from a date (vehicle_road_scales).
 
 This file is in services/registry/app/services/road.py (the route map) and
 services/drive_summary/app/road.py (the summary), so the two agree. drive-summary's tests
@@ -66,7 +70,7 @@ HIT_SAME_S = 1.0  # peaks closer than this in time are one hit
 class Hit:
     row: int  # index into the rows given
     ms: int  # the peak's offset from the row's t
-    peak_g: float  # vertical, g
+    peak_g: float  # vertical, g, times the car's scale
     kph: float
 
 
@@ -79,6 +83,7 @@ class Road:
     rough: list[float | None]  # the smoothed index
     level: list[int | None]  # 1-5
     hits: list[Hit]
+    scale: float = 1.0  # the per-car factor applied
 
 
 def _seconds(t: Any) -> float:
@@ -155,19 +160,20 @@ def _window_median(values: list[float | None], dist: list[float], at: list[int],
     return out
 
 
-def road(rows: list[dict[str, Any]], yaw_axis: tuple[float, float, float] | None = None) -> Road:
+def road(rows: list[dict[str, Any]], yaw_axis: tuple[float, float, float] | None = None,
+         scale: float = 1.0) -> Road:
     """`rows` in time order, with t, speed_kph, gps_speed_kph, imu_samples, imu_up, accel_cov and
     accel_peaks (and lat, lon and gps_fixes for hit_position). `yaw_axis` (gforce.g_forces) is the
-    fallback when too few rows have imu_up."""
+    fallback when too few rows have imu_up. `scale`: the car's factor to the baseline."""
     n = len(rows)
     ts = [_seconds(r["t"]) for r in rows]
     dist = _distance(rows, ts)
     none: list[Any] = [None] * n
     axis, source = vertical_axis(rows, yaw_axis)
     if axis is None:
-        return Road(None, None, dist, none, list(none), list(none), [])
+        return Road(None, None, dist, none, list(none), list(none), [], scale)
 
-    vpeak = [vertical(r, axis)[1] for r in rows]
+    vpeak = [None if p is None else p * scale for p in (vertical(r, axis)[1] for r in rows)]
 
     index: list[float | None] = [None] * n
     for i, r in enumerate(rows):
@@ -198,7 +204,7 @@ def road(rows: list[dict[str, Any]], yaw_axis: tuple[float, float, float] | None
                     hits[-1] = hit
                 continue
         hits.append(hit)
-    return Road(axis, source, dist, index, rough, level, hits)
+    return Road(axis, source, dist, index, rough, level, hits, scale)
 
 
 def _fix_time(r: dict[str, Any]) -> float:

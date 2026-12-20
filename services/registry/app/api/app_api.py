@@ -13,10 +13,10 @@ from app.db import get_db
 from datetime import UTC, datetime
 
 from app.api.sessions import summary_out
-from app.models import Dbc, Device, RecordingSession, SessionFrame, SessionSummary, Track, User, Vehicle
+from app.models import Dbc, Device, RecordingSession, SessionFrame, SessionSummary, Track, User, Vehicle, VehicleRoadScale
 from app.schemas.app_api import (
     AppCandidateOut, AppDiscoverIn, AppDiscoverOut, AppIngestIn, AppIngestOut, AppTrackOut,
-    DbcChoice, MeOut, VehicleIn, VehicleOut,
+    DbcChoice, MeOut, RoadScaleIn, RoadScaleOut, VehicleIn, VehicleOut,
 )
 from app.services import osm as osm_service
 from app.services import tracks as track_service
@@ -88,6 +88,59 @@ def delete_vehicle(vehicle_id: int, user: User = Depends(current_user), db: Sess
     return Response(status_code=204)
 
 
+def _road_scales(db: Session, vehicle_id: int) -> list[VehicleRoadScale]:
+    return (db.query(VehicleRoadScale).filter(VehicleRoadScale.vehicle_id == vehicle_id)
+            .order_by(VehicleRoadScale.valid_from).all())
+
+
+@router.get("/vehicles/{vehicle_id}/road-scales", response_model=list[RoadScaleOut])
+def list_road_scales(vehicle_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """The vehicle's road scales (road.py), oldest first. None: the baseline, 1.0."""
+    return _road_scales(db, _own(db, user, vehicle_id).id)
+
+
+@router.post("/vehicles/{vehicle_id}/road-scales", response_model=list[RoadScaleOut])
+def set_road_scale(vehicle_id: int, body: RoadScaleIn, user: User = Depends(current_user),
+                   db: Session = Depends(get_db)):
+    """Adds one road scale, or changes the one from the same time; the others stay, so drives
+    before it keep theirs. drive-summary recomputes the summaries whose scale this changes;
+    routes read the scale when they are fetched. Returns all of the vehicle's scales."""
+    vehicle = _own(db, user, vehicle_id)
+    row = (db.query(VehicleRoadScale)
+           .filter(VehicleRoadScale.vehicle_id == vehicle.id, VehicleRoadScale.valid_from == body.valid_from).first())
+    if row is None:
+        db.add(VehicleRoadScale(vehicle_id=vehicle.id, **body.model_dump()))
+    else:
+        row.scale, row.note = body.scale, body.note
+    db.commit()
+    return _road_scales(db, vehicle.id)
+
+
+@router.delete("/vehicles/{vehicle_id}/road-scales/{scale_id}", response_model=list[RoadScaleOut])
+def delete_road_scale(vehicle_id: int, scale_id: int, user: User = Depends(current_user),
+                      db: Session = Depends(get_db)):
+    """Removes one road scale: its drives fall back to the one before it, or 1.0."""
+    vehicle = _own(db, user, vehicle_id)
+    gone = (db.query(VehicleRoadScale)
+            .filter(VehicleRoadScale.id == scale_id, VehicleRoadScale.vehicle_id == vehicle.id).delete())
+    if not gone:
+        raise HTTPException(status_code=404, detail="road scale not found")
+    db.commit()
+    return _road_scales(db, vehicle.id)
+
+
+def road_scale_of(db: Session, row: RecordingSession) -> float:
+    """The road scale a drive uses: its vehicle's latest from on or before its start (the
+    query drive-summary runs too), 1.0 without one."""
+    if row.vehicle_id is None:
+        return 1.0
+    at = row.started_at or row.created_at
+    hit = (db.query(VehicleRoadScale.scale)
+           .filter(VehicleRoadScale.vehicle_id == row.vehicle_id, VehicleRoadScale.valid_from <= at)
+           .order_by(VehicleRoadScale.valid_from.desc()).first())
+    return hit[0] if hit else 1.0
+
+
 def _my_session(db: Session, user: User, source_session: str) -> RecordingSession:
     """One of the caller's sessions (recorded under their account); 404 for anyone else's."""
     row = (
@@ -154,7 +207,8 @@ def my_session_track(source_session: str, user: User = Depends(current_user), db
     if not settings.timescale_database_url:
         raise HTTPException(status_code=503, detail="Timescale is not configured")
     return {"source_session": row.source_session, "columns": TRACK_COLUMNS,
-            "rows": fetch_track(settings.timescale_database_url, row.source_session, row.device_id)}
+            "rows": fetch_track(settings.timescale_database_url, row.source_session, row.device_id,
+                                road_scale=road_scale_of(db, row))}
 
 
 def _my_session_laps(db: Session, user: User, source_session: str):

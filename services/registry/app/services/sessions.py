@@ -47,22 +47,25 @@ def derive_state(
 
 
 TRACK_COLUMNS = ["s", "lat", "lon", "speed_kph", "rpm", "throttle_pct", "brake_on", "gear", "prndl", "brake_kpa",
-                 "lon_g", "lat_g"]
+                 "lon_g", "lat_g", "road", "rough"]
 
 
-def fetch_track(database_url: str, source_session: str, device_id: str) -> list[list]:
+def fetch_track(database_url: str, source_session: str, device_id: str, road_scale: float = 1.0) -> list[list]:
     """A session's route from Timescale vehicle_state, one row per interval with a GPS
     fix, in TRACK_COLUMNS order: seconds from the first row, lat, lon, speed (CAN, else
     GPS), the vehicle's role columns (null where its DBC maps nothing), and g (gforce.py:
     lon_g + speeding up, lat_g + turning right; lat_g null when the drive's GPS headings
-    can't tell left from right)."""
+    can't tell left from right), and the road (road.py, on the vehicle's road_scale): `road` the
+    level 1-5 and `rough` the smoothed index, null where the row isn't rated."""
     import psycopg2
 
     from app.services.gforce import g_forces
+    from app.services.road import road
 
     query = """
         SELECT extract(epoch FROM t - min(t) OVER ()) AS s, lat, lon, speed_kph, gps_speed_kph,
-               rpm, throttle_pct, brake_on, gear, prndl, brake_kpa, heading_deg, gyro_mean
+               rpm, throttle_pct, brake_on, gear, prndl, brake_kpa, heading_deg, gyro_mean,
+               imu_samples, imu_up, accel_cov, accel_peaks
         FROM telemetry.vehicle_state
         WHERE source_session = %s AND device_id = %s
         ORDER BY t
@@ -74,9 +77,15 @@ def fetch_track(database_url: str, source_session: str, device_id: str) -> list[
     # g over every row, fix or not: a row's neighbours set its longitudinal g
     g = g_forces([
         {"t": float(s), "speed_kph": kph, "gps_speed_kph": gps_kph, "heading_deg": heading, "gyro_mean": gyro}
-        for s, _, _, kph, gps_kph, *_, heading, gyro in rows
+        for s, _, _, kph, gps_kph, *_, heading, gyro, _, _, _, _ in rows
     ])
     lateral = g.lateral if g.signed else [None] * len(rows)
+    # the road over every row too: a row's neighbours set its smoothed index
+    rd = road([
+        {"t": float(s), "speed_kph": kph, "gps_speed_kph": gps_kph, "imu_samples": samples, "imu_up": up,
+         "accel_cov": cov, "accel_peaks": peaks}
+        for s, _, _, kph, gps_kph, *_, samples, up, cov, peaks in rows
+    ], g.yaw_axis, road_scale)
 
     def r1(x):
         return None if x is None else round(float(x), 1)
@@ -86,9 +95,9 @@ def fetch_track(database_url: str, source_session: str, device_id: str) -> list[
 
     return [
         [round(float(s), 1), lat, lon, r1(kph if kph is not None else gps_kph), r1(rpm), r1(throttle), brake, r1(gear),
-         prndl, r1(brake_kpa), r2(lon_g), r2(lat_g)]
-        for (s, lat, lon, kph, gps_kph, rpm, throttle, brake, gear, prndl, brake_kpa, _, _), lon_g, lat_g
-        in zip(rows, g.longitudinal, lateral)
+         prndl, r1(brake_kpa), r2(lon_g), r2(lat_g), level, r2(rough)]
+        for (s, lat, lon, kph, gps_kph, rpm, throttle, brake, gear, prndl, brake_kpa, *_), lon_g, lat_g, level, rough
+        in zip(rows, g.longitudinal, lateral, rd.level, rd.rough)
         if lat is not None and lon is not None
     ]
 

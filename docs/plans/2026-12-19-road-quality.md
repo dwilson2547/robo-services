@@ -2,8 +2,9 @@
 
 Status: **step 1 in progress** (2026-12-19). 1a and 1b are done: vehicle-state `20261219-road-v1` is
 deployed and all 51 drives are back-filled. 1c's `road.py` is written and calibrated with starting
-values; nothing uses it yet. The anchor check passed on 2026-12-20 and the bands stay as they are.
-Next is order item 4 (1d and 1e), waiting on the user's go. Steps 2 and 3 are an
+values. The anchor check passed on 2026-12-20 and the bands stay as they are. 1d and 1e are
+written and tested (2026-12-20), with a per-car road scale the user asked for; deploy next, then
+1f by PR. Steps 2 and 3 are an
 outline only: ask before starting them. Pattern followed: the G-force route view (CANStream 0.7.0,
 `services/drive_summary/app/gforce.py`) and the corner plan (`2026-12-12-corner-and-lap-metrics.md`).
 
@@ -141,23 +142,45 @@ vehicle_state image is built, run it report-only over every drive, then with `--
   row's last fix without its time, so the fix time is estimated from `gps_fixes`: mid-row at
   1 Hz, near the end at 10 Hz (code review, 2026-12-19). Speed bumps, rail
   crossings and expansion joints count as hits too: they are things the car hit.
-- **Vehicles:** step 1 uses a single scale, the Impala's (37 of the 51 drives). Other cars are
-  rated on that scale and the summary says so. ✅ It matters: the median smoothed index is 1.94 on
-  the Impala (1,256 km) and 0.71 on the EcoSport (108 km), so the EcoSport reads mostly Smooth. A per-car scale, from stretches shared with the
-  Impala, comes with step 2's cross-drive cells.
+- **Vehicles:** one baseline, the Impala with its dongle mounted as in December 2026 (37 of the 51
+  drives), where K, the bands and the hits were set. ✅ It matters: the median smoothed index is
+  1.94 on the Impala (1,256 km) and 0.71 on the EcoSport (108 km), so the EcoSport reads mostly
+  Smooth.
+- **Road scale per car** (added 2026-12-20 at the user's ask): a factor that multiplies a car's
+  vertical peaks before anything else, so its index, levels and hits are on the baseline. It is
+  kept per vehicle from a date (registry `vehicle_road_scales`, migration 0013). A drive uses the
+  latest one from on or before its start, and 1.0 without one. A new mount or sensor (the planned
+  hard mount and ICM-42688) starts a new entry, and older drives keep theirs. Entries are added
+  or changed one at a time (`POST /api/app/vehicles/{id}/road-scales`, keyed by the time) and
+  deleted by id, so adding one can't drop the others (code review, 2026-12-20). 1f gives the app a
+  screen for it. drive-summary
+  recomputes the summaries a change affects; the route reads the scale when it is fetched. 📋 No
+  values set yet. A car's value comes from roads it shares with the baseline: step 2's cells, or
+  a drive over the same roads. ✅ First estimate (2026-12-20, 100 m cells, each car's median of
+  its drives' cell means): the EcoSport (vehicle 5, 7 drives) shares 540 cells (about 54 km) with the Impala. They rank
+  those cells alike (Spearman 0.71), and the Impala reads 2.42 times the EcoSport (interquartile
+  range 2.12–2.80). So a scale of about 2.4 would put the EcoSport on the baseline. The other
+  cars share too little road with the Impala yet (0–18 cells). The −0.26 between cars in check 2
+  pools pairs of drives from two cars that read at different levels; it is not disagreement
+  about which stretches are rough.
 
 ### 1d. drive_summary metrics 9
 
 A `road` block: where the axis came from (`quaternion`, `yaw` or none), rated km, km per level,
 the roughest 500 m (start and end `s`, location, mean level), the hits
 (`[{s, lat, lon, peak_g, kph}]`), and k and the band version. Bumping `VERSION` recomputes every
-drive.
+drive. ✅ Written 2026-12-20, with the scale, the bands and the median smoothed index too; the
+roughest 500 m is `{start_s, end_s, length_m, lat, lon, mean_rough, level}`. Over the 51
+exported drives it reproduces the anchor map: on the Impala, 254, 249, 252, 249 and 252 km per
+level and 732 hits. The slowest drive took 0.37 s.
 
 ### 1e. Registry route
 
 Add `road` (1–5 or null) and `rough` (the smoothed index, 2 dp) to `TRACK_COLUMNS` in `fetch_track`
 (`services/registry/app/services/sessions.py`), computed by the same `road.py`. The summary
-endpoint passes the block through unchanged.
+endpoint passes the block through unchanged. ✅ Written 2026-12-20, on the drive's road scale. The
+app reads the route's columns and the summary by name, so the current app ignores the new
+ones.
 
 ### 1f. CANStream 0.9.0, by PR
 

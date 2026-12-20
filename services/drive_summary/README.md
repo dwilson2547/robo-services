@@ -9,13 +9,14 @@ Once a minute it picks up sessions that
 
 - have ended (`session_end`) or gone 30 min without one,
 - have had no frame for 2 min, and
-- have no summary yet, one from an older metrics version, or more frames
-  received since theirs was computed (late delivery).
+- have no summary yet, one from an older metrics version, more frames
+  received since theirs was computed (late delivery), or a road scale that is no
+  longer their vehicle's (see the road bullet below).
 
 Sessions without vehicle_state rows (recorded before samples were frame-tagged)
 are skipped and reported once. Each summary is logged as one line.
 
-Metrics (`app/metrics.py`, version 5):
+Metrics (`app/metrics.py`, version 9):
 
 - duration, moving, idle time, and stops;
 - distance by GPS (the headline), by CAN speed, and by odometer;
@@ -30,6 +31,17 @@ Metrics (`app/metrics.py`, version 5):
   reporting turns 1-3 s late (if it doesn't, the drive gets no lateral g), and that match
   sets the sign: `peaks_g.lateral_right` / `lateral_left`
   (version 4), null when there are too few turning headings to tell left from right;
+- corners and hard-braking runs with their locations, speeds and peak g (version 6);
+- wheel slip, when the vehicle's DBC maps the wheel speeds (versions 7-8);
+- road roughness (version 9, `app/road.py`, plan `docs/plans/2026-12-19-road-quality.md`):
+  the `road` block has the vertical axis used, the scale, km per level 1-5 (Smooth to
+  Very rough), the median smoothed index, the roughest 500 m, and the hits with their
+  positions. `app/road.py` is a copy of the registry's `app/services/road.py` (the route's
+  `road` and `rough` columns); a test fails if the copies differ. The scale is the
+  vehicle's factor to road.py's baseline (the Impala's December 2026 mount, 1.0), from the
+  registry's `vehicle_road_scales`: the latest from on or before the drive's start. Adding,
+  changing or deleting one (`POST /api/app/vehicles/{id}/road-scales`,
+  `DELETE .../road-scales/{scale_id}`) recomputes the summaries it changes;
 - coolant and oil temperatures;
 - a data-quality block.
 
