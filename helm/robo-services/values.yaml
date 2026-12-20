@@ -178,7 +178,7 @@ canstreamWeb:
   image:
     repository: dwilson2547/robo-services-canstream-web
     pullPolicy: IfNotPresent
-    tag: 20261220-web-v3
+    tag: 20261220-web-v4
   host: canstream.danwils.com
   tlsSecret: canstream-danwils-tls
   resources:
@@ -439,7 +439,7 @@ registry:
   image:
     repository: dwilson2547/robo-services-registry
     pullPolicy: IfNotPresent
-    tag: 20261220-web-v1
+    tag: 20261220-web-v2
   # Name of a k8s Secret in the robo-services namespace with keys DB_USER and DB_PASSWORD.
   # Create manually:
   #   kubectl create secret generic registry-credentials \
