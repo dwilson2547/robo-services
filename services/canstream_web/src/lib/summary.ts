@@ -85,6 +85,7 @@ export interface DriveSummary {
   hardBraking: number | null
   hardAcceleration: number | null
   sharpCornering: number | null
+  /** the hardest braking as a positive g, like the cornering peaks and the braking moments */
   peakBrakingG: number | null
   peakAccelerationG: number | null
   peakLateralG: number | null
@@ -140,6 +141,11 @@ function secondsInto(startedAt: string | null, iso: string | null): number | nul
   return Number.isFinite(d) ? Math.round(d * 10) / 10 : null
 }
 
+/** Braking from the lowest longitudinal g; 0 when the car never slowed. */
+function braking(lowestG: number | null): number | null {
+  return lowestG === null ? null : Math.max(0, -lowestG)
+}
+
 export function parseSummary(r: SummaryResponse): DriveSummary {
   const m = obj(r.metrics) ?? {}
   const dist = obj(m.distance_km)
@@ -172,7 +178,8 @@ export function parseSummary(r: SummaryResponse): DriveSummary {
     hardBraking: int(events, 'hard_braking'),
     hardAcceleration: int(events, 'hard_acceleration'),
     sharpCornering: int(events, 'sharp_cornering'),
-    peakBrakingG: num(peaks, 'braking'),
+    // drive-summary stores the lowest longitudinal g, which is negative under braking
+    peakBrakingG: braking(num(peaks, 'braking')),
     peakAccelerationG: num(peaks, 'acceleration'),
     peakLateralG: num(peaks, 'lateral'),
     peakRightG: num(peaks, 'lateral_right'),

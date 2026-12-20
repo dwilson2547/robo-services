@@ -38,8 +38,10 @@ test('the summary, road and g-force cards show the drive', async ({ page }) => {
   await page.goto('/drives/stack-a')
   await expect(page.getByTestId('summary-card')).toContainText('2.39 mi')
   await expect(page.getByTestId('road-card')).toContainText('Smooth')
-  await expect(page.getByTestId('gforce-card')).toContainText('Braking')
+  // the fixture's braking peak is drive-summary's -0.449: shown as braking of 0.45 g, no minus
+  await expect(page.getByTestId('gforce-card')).toContainText('Braking0.45 g')
   await expect(page.getByTestId('details-card')).toContainText('Road hits')
+  await expect(page.getByTestId('details-card')).toContainText('braking 0.45 g,')
 })
 
 test('a recording drive shows what has arrived and cannot be deleted', async ({ page }) => {

@@ -165,6 +165,16 @@ describe('summary', () => {
       Corners: '1 right, 1 left', 'Road hits': '1', 'Road scale': '×2.4 for this car',
     })
   })
+
+  it('shows the braking peak as a positive g, as the braking moments are', () => {
+    // drive-summary stores the lowest longitudinal g: negative under braking
+    expect(parseSummary(full).peakBrakingG).toBe(0.55)
+    expect(Object.fromEntries(lines(parseSummary(full), 'metric')).Peaks)
+      .toBe('braking 0.55 g, accel 0.20 g, cornering right 0.40 g, left 0.35 g')
+    // a drive that never slowed: its lowest longitudinal g is above zero
+    const peaks = { ...(full.metrics.peaks_g as object), braking: 0.02 }
+    expect(parseSummary({ ...full, metrics: { ...full.metrics, peaks_g: peaks } }).peakBrakingG).toBe(0)
+  })
 })
 
 describe('moments', () => {
