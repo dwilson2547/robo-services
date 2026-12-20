@@ -12,7 +12,9 @@ test('the map, timeline and moments share one cursor', async ({ page }) => {
   await expect(page.getByTestId('readout')).toContainText('Click the route or the timeline')
   // a moment from the list: the readout and the timeline cursor go to it
   await page.locator('table.moments tbody tr', { hasText: 'Road hit' }).click()
-  await expect(page.getByTestId('readout')).toContainText('40s into the drive')
+  // everything the second has, as the phone shows it
+  await expect(page.getByTestId('readout')).toHaveText(
+    '40s into the drive · 34.2 mph · 2510 rpm · throttle 14% · gear 4 · brake off · speeding up 0.00 g · turning right 0.00 g · Road 1 of 5 · Smooth')
   // a vertical line has no width, which Playwright counts as hidden: check it is drawn
   await expect(page.getByTestId('timeline-cursor')).toBeAttached()
   await expect(page.locator('table.moments tbody tr[aria-selected="true"]')).toContainText('Road hit')

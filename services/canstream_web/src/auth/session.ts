@@ -60,7 +60,7 @@ export function onSignInChange(listener: (signedIn: boolean) => void): () => voi
   return () => window.removeEventListener('storage', handler)
 }
 
-export function redirectUri(): string {
+function redirectUri(): string {
   return `${window.location.origin}/callback`
 }
 
@@ -70,8 +70,23 @@ export function secondsSinceSignIn(): number | null {
   return at > 0 ? (Date.now() - at) / 1000 : null
 }
 
+// The redirect underway, if any. A page's parallel reads can all find the sign-in ended at once;
+// they share one redirect, so the state stored is the one the provider sends back.
+let redirecting: Promise<void> | null = null
+
 /** Go to the sign-in server; it comes back to /callback, which returns to `returnTo`. */
-export async function signIn(returnTo: string): Promise<void> {
+export function signIn(returnTo: string): Promise<void> {
+  if (!redirecting) {
+    const started = startSignIn(returnTo)
+    redirecting = started
+    started.catch(() => { redirecting = null })
+    // back from the sign-in page through the back-forward cache: this page may sign in again
+    window.addEventListener('pageshow', (e) => { if (e.persisted) redirecting = null }, { once: true })
+  }
+  return redirecting
+}
+
+async function startSignIn(returnTo: string): Promise<void> {
   const c = config()
   const verifier = randomString(48)
   const state = randomString(16)
@@ -157,6 +172,9 @@ export async function accessToken(force = false): Promise<string> {
   return refresh(force ? t.accessToken : null)
 }
 
+/** The refresh underway in this tab, where there are no Web Locks to share it through. */
+let refreshing: Promise<string> | null = null
+
 /** `refused`: the access token the API turned down, which a refresh must replace. */
 async function refresh(refused: string | null): Promise<string> {
   // One refresh at a time, across tabs too: the provider replaces the refresh token on every use,
@@ -189,8 +207,6 @@ async function refresh(refused: string | null): Promise<string> {
   })
   return refreshing
 }
-
-let refreshing: Promise<string> | null = null
 
 /** Forget the sign-in here and revoke its refresh token at the provider. */
 export async function signOut(): Promise<void> {

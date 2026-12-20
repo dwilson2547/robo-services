@@ -19,12 +19,12 @@ export function distance(km: number, u: Units): string {
 }
 
 export function speed(kph: number, u: Units): string {
-  return `${speedValue(kph, u)} ${speedUnit(u)}`
+  return `${f1(speedIn(kph, u))} ${speedUnit(u)}`
 }
 
-/** Speed without its unit, for places that state the unit once. */
-export function speedValue(kph: number, u: Units): string {
-  return u === 'imperial' ? f1(kph / KM_PER_MI) : f1(kph)
+/** A speed as a number in the viewer's unit, for places that state the unit once (a chart axis). */
+export function speedIn(kph: number, u: Units): number {
+  return u === 'imperial' ? kph / KM_PER_MI : kph
 }
 
 export function speedUnit(u: Units): string {

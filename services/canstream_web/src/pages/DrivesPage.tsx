@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 
 import { useViewer } from '../App'
@@ -10,6 +10,7 @@ import { RoadBar } from '../components/RoadBar'
 import { Empty, ErrorState, Loading } from '../components/States'
 import { Toast } from '../components/Toast'
 import { driveTitle, stateLabel } from '../lib/format'
+import { ROAD_BANDS } from '../lib/track'
 import * as U from '../lib/units'
 
 const PAGE = 30
@@ -29,7 +30,11 @@ export function DrivesPage() {
   const vehicles = useResource(listVehicles, [])
   const [list, setList] = useState<List>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
-  const [toast, setToast] = useState<string | null>((location.state as { toast?: string } | null)?.toast ?? null)
+  const navToast = (location.state as { toast?: string } | null)?.toast
+  const [toast, setToast] = useState<string | null>(navToast ?? null)
+  // which list is on screen: a page of older drives asked for before a car change or a retry
+  // belongs to the old list and is dropped
+  const listGen = useRef(0)
 
   useEffect(() => {
     document.title = 'Drives · CANStream'
@@ -37,28 +42,27 @@ export function DrivesPage() {
 
   useEffect(() => {
     // the toast came with the navigation (a deleted drive); drop it from history so Back doesn't repeat it
-    if ((location.state as { toast?: string } | null)?.toast) navigate(location.pathname + location.search, { replace: true })
-  }, [location.state, location.pathname, location.search, navigate])
+    if (navToast) navigate(location.pathname + location.search, { replace: true })
+  }, [navToast, location.pathname, location.search, navigate])
 
   useEffect(() => {
-    let live = true
+    const gen = ++listGen.current
+    const live = () => listGen.current === gen
     setList({ status: 'loading' })
     listSessions({ limit: PAGE, offset: 0, vehicleId: car }).then(
-      (rows) => live && setList({ status: 'ready', rows, more: rows.length === PAGE, loadingMore: false, moreError: null }),
-      (e: unknown) => live && !(e instanceof SignedOut) && setList({ status: 'error', error: e as ApiError }),
+      (rows) => live() && setList({ status: 'ready', rows, more: rows.length === PAGE, loadingMore: false, moreError: null }),
+      (e: unknown) => live() && !(e instanceof SignedOut) && setList({ status: 'error', error: e as ApiError }),
     )
-    return () => {
-      live = false
-    }
   }, [car, attempt])
 
   const loadMore = useCallback(() => {
     if (list.status !== 'ready') return
+    const gen = listGen.current
     setList({ ...list, loadingMore: true, moreError: null })
     listSessions({ limit: PAGE, offset: list.rows.length, vehicleId: car }).then(
-      (rows) => setList((l) => l.status === 'ready'
+      (rows) => setList((l) => l.status === 'ready' && listGen.current === gen
         ? { status: 'ready', rows: [...l.rows, ...rows], more: rows.length === PAGE, loadingMore: false, moreError: null } : l),
-      (e: unknown) => setList((l) => l.status === 'ready' && !(e instanceof SignedOut)
+      (e: unknown) => setList((l) => l.status === 'ready' && listGen.current === gen && !(e instanceof SignedOut)
         ? { ...l, loadingMore: false, moreError: (e as ApiError).message } : l),
     )
   }, [list, car])
@@ -111,8 +115,7 @@ export function DrivesPage() {
                 </tr>
               </thead>
               <tbody>
-                {list.rows.map((d) => <DriveRow key={`${d.device_id}/${d.source_session}`} d={d} units={units}
-                  onOpen={() => navigate(`/drives/${encodeURIComponent(d.source_session)}`)} />)}
+                {list.rows.map((d) => <DriveRow key={`${d.device_id}/${d.source_session}`} d={d} units={units} />)}
               </tbody>
             </table>
             <div className="list-foot">
@@ -133,15 +136,17 @@ export function DrivesPage() {
   )
 }
 
-function DriveRow({ d, units, onOpen }: { d: AppSession; units: U.Units; onOpen: () => void }) {
+function DriveRow({ d, units }: { d: AppSession; units: U.Units }) {
+  const navigate = useNavigate()
+  const href = `/drives/${encodeURIComponent(d.source_session)}`
   const s = d.summary
   const pill = stateLabel(d.state, d.completeness_pct)
   const road = s?.road
   const dash = <span className="muted">–</span>
   return (
-    <tr onClick={onOpen}>
+    <tr onClick={() => navigate(href)}>
       <td>
-        <Link to={`/drives/${encodeURIComponent(d.source_session)}`} onClick={(e) => e.stopPropagation()}>
+        <Link to={href} onClick={(e) => e.stopPropagation()}>
           {driveTitle(d.started_at, d.source_session)}
         </Link>
       </td>
@@ -152,7 +157,7 @@ function DriveRow({ d, units, onOpen }: { d: AppSession; units: U.Units; onOpen:
       <td className="right num">{s?.max_kph != null ? U.speed(s.max_kph, units) : dash}</td>
       <td>
         {road && road.rated_km > 0
-          ? <RoadBar kmByLevel={[1, 2, 3, 4, 5].map((l) => road.km_by_level[String(l)] ?? 0)} ratedKm={road.rated_km} />
+          ? <RoadBar kmByLevel={ROAD_BANDS.map((_, i) => road.km_by_level[String(i + 1)] ?? 0)} ratedKm={road.rated_km} />
           : dash}
       </td>
       <td>

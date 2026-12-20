@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 
 import { type Moment, momentColor } from '../lib/moments'
+import * as C from '../lib/palette'
 import { MAX_GAP_S, NO_VALUE, type Point, ROAD_BANDS } from '../lib/track'
-import { KM_PER_MI, type Units, duration, speedUnit } from '../lib/units'
+import { type Units, duration, speedIn, speedUnit } from '../lib/units'
 
 const LEFT = 132
 const RIGHT = 16
@@ -11,15 +12,37 @@ const ROW_GAP = 14
 const TOP = 16
 const AXIS_H = 22
 
-interface Row {
-  key: string
-  label: string
-  kind: 'line' | 'ribbon'
-  value?: (p: Point) => number | null
-  /** the y range; lines around zero get a symmetric one */
-  min?: number
-  max?: number
-  ticks?: string[]
+type Row =
+  | { key: string; label: string; kind: 'ribbon' }
+  | {
+      key: string
+      label: string
+      kind: 'line'
+      value: (p: Point) => number | null
+      /** the y range; lines around zero get a symmetric one */
+      min: number
+      max: number
+      /** the labels at the bottom and the top of the range */
+      ticks: [string, string]
+    }
+
+/** A line row's tick labels, zero line and line, in its band of the chart starting at `top`. */
+function LineRow({ row, top, points, x, plotW }: {
+  row: Extract<Row, { kind: 'line' }>
+  top: number
+  points: Point[]
+  x: (s: number) => number
+  plotW: number
+}) {
+  const y = (v: number) => top + ROW_H - ((v - row.min) / (row.max - row.min)) * ROW_H
+  return (
+    <>
+      <text x={LEFT - 8} y={top + ROW_H - 2} fill={C.MUTED} fontSize={11} textAnchor="end">{row.ticks[0]}</text>
+      <text x={LEFT - 8} y={top + 32} fill={C.MUTED} fontSize={11} textAnchor="end">{row.ticks[1]}</text>
+      {row.min < 0 && <line x1={LEFT} x2={LEFT + plotW} y1={y(0)} y2={y(0)} stroke={C.BORDER} />}
+      <path d={linePath(points, row.value, x, y)} fill="none" stroke={C.PRIMARY} strokeWidth={1.6} strokeLinejoin="round" />
+    </>
+  )
 }
 
 function niceStep(totalS: number): number {
@@ -70,12 +93,11 @@ export function Timeline(props: {
   const endS = points.length ? points[points.length - 1].s : 0
   const rows = useMemo<Row[]>(() => {
     const out: Row[] = []
-    const toUnit = (kph: number) => (units === 'imperial' ? kph / KM_PER_MI : kph)
     if (points.some((p) => p.kph !== null)) {
-      const top = Math.max(10, ...points.map((p) => (p.kph === null ? 0 : toUnit(p.kph))))
+      const top = Math.max(10, ...points.map((p) => (p.kph === null ? 0 : speedIn(p.kph, units))))
       const max = Math.ceil(top / 10) * 10
       out.push({ key: 'speed', label: `Speed (${speedUnit(units)})`, kind: 'line', min: 0, max,
-        value: (p) => (p.kph === null ? null : toUnit(p.kph)), ticks: ['0', String(max)] })
+        value: (p) => (p.kph === null ? null : speedIn(p.kph, units)), ticks: ['0', String(max)] })
     }
     if (points.some((p) => p.road !== null)) out.push({ key: 'road', label: 'Road', kind: 'ribbon' })
     const sym = (vals: (number | null)[]) => {
@@ -141,28 +163,15 @@ export function Timeline(props: {
         {props.moments.map((m, i) =>
           m.s === null ? null : (
             <circle key={i} cx={x(m.s)} cy={TOP / 2} r={4} fill={momentColor(m)}
-              stroke={m.kind === 'hit' ? '#E6EDF3' : 'none'} strokeWidth={1.5} />
+              stroke={m.kind === 'hit' ? C.TEXT : 'none'} strokeWidth={1.5} />
           ))}
         {rows.map((row, i) => {
           const top = TOP + i * (ROW_H + ROW_GAP)
-          const y = (v: number) => top + ROW_H - ((v - row.min!) / (row.max! - row.min!)) * ROW_H
           return (
             <g key={row.key} data-row={row.key}>
-              <text x={0} y={top + 14} fill="#E6EDF3" fontSize={13}>{row.label}</text>
-              {row.ticks && (
-                <>
-                  <text x={LEFT - 8} y={top + ROW_H - 2} fill="#8B949E" fontSize={11} textAnchor="end">{row.ticks[0]}</text>
-                  <text x={LEFT - 8} y={top + 32} fill="#8B949E" fontSize={11} textAnchor="end">{row.ticks[1]}</text>
-                </>
-              )}
-              <rect x={LEFT} y={top} width={plotW} height={ROW_H} fill="#0D1117" stroke="#30363D" />
-              {row.kind === 'line' && row.min! < 0 && (
-                <line x1={LEFT} x2={LEFT + plotW} y1={y(0)} y2={y(0)} stroke="#30363D" />
-              )}
-              {row.kind === 'line' && (
-                <path d={linePath(points, row.value!, x, y)} fill="none" stroke="#4FC3F7" strokeWidth={1.6}
-                  strokeLinejoin="round" />
-              )}
+              <text x={0} y={top + 14} fill={C.TEXT} fontSize={13}>{row.label}</text>
+              <rect x={LEFT} y={top} width={plotW} height={ROW_H} fill={C.BG} stroke={C.BORDER} />
+              {row.kind === 'line' && <LineRow row={row} top={top} points={points} x={x} plotW={plotW} />}
               {row.kind === 'ribbon' &&
                 points.map((p, j) => {
                   const next = points[j + 1]
@@ -175,10 +184,10 @@ export function Timeline(props: {
           )
         })}
         {ticks.map((s) => (
-          <text key={s} x={x(s)} y={height - 6} fill="#8B949E" fontSize={11} textAnchor="middle">{duration(s)}</text>
+          <text key={s} x={x(s)} y={height - 6} fill={C.MUTED} fontSize={11} textAnchor="middle">{duration(s)}</text>
         ))}
         {props.cursorS !== null && (
-          <line x1={x(props.cursorS)} x2={x(props.cursorS)} y1={TOP - 4} y2={height - AXIS_H} stroke="#FFFFFF"
+          <line x1={x(props.cursorS)} x2={x(props.cursorS)} y1={TOP - 4} y2={height - AXIS_H} stroke={C.CURSOR}
             strokeWidth={1.5} data-testid="timeline-cursor" />
         )}
       </svg>

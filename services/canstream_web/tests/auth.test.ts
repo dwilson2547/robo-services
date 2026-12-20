@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, api, setSignedOutHandler } from '../src/api/client'
-import { SignInFailed, SignInUnavailable, SignedOut, accessToken, completeSignIn, signOut } from '../src/auth/session'
+import { SignInFailed, SignInUnavailable, SignedOut, accessToken, completeSignIn, signIn, signOut } from '../src/auth/session'
 import { loadConfig } from '../src/config'
 
 class MemoryStorage {
@@ -61,6 +61,21 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+})
+
+describe('starting a sign-in', () => {
+  it('sends the user once, with the state it stored, however many calls find the sign-in ended', async () => {
+    const assign = vi.fn()
+    vi.stubGlobal('window', { location: { origin: 'https://site.test', assign }, addEventListener() {}, removeEventListener() {} })
+    await Promise.all([signIn('/drives/a'), signIn('/drives/a'), signIn('/')])
+    expect(assign).toHaveBeenCalledTimes(1)
+    const sent = new URL(assign.mock.calls[0][0] as string).searchParams
+    const pending = JSON.parse(sessionStorage.getItem('canstream.signin')!)
+    expect(sent.get('state')).toBe(pending.state)
+    expect(pending.returnTo).toBe('/drives/a')
+    expect(sent.get('code_challenge_method')).toBe('S256')
+    expect(sent.get('redirect_uri')).toBe('https://site.test/callback')
+  })
 })
 
 describe('finishing a sign-in', () => {

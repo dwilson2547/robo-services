@@ -5,7 +5,6 @@
 
 import { ROAD_BANDS } from './track'
 import * as U from './units'
-import type { Units } from './units'
 
 export interface SummaryResponse {
   source_session: string
@@ -229,7 +228,7 @@ export function roadShares(kmByLevel: number[], ratedKm: number): number[] {
 }
 
 /** "4.8 mi rated: 22% Smooth, ...", or why nothing was rated. */
-export function roadText(r: Road, u: Units): string {
+export function roadText(r: Road, u: U.Units): string {
   if (r.axis === null) return 'not rated: no IMU data'
   if (r.ratedKm <= 0) return `not rated: rated from ${U.speed(RATED_FROM_KPH, u)} up`
   const shares = roadShares(r.kmByLevel, r.ratedKm)
@@ -237,7 +236,7 @@ export function roadText(r: Road, u: Units): string {
 }
 
 /** The headline numbers as tiles; "–" where the vehicle can't say (DriveSummary.tiles). */
-export function tiles(d: DriveSummary, u: Units): { value: string; label: string }[] {
+export function tiles(d: DriveSummary, u: U.Units): { value: string; label: string }[] {
   const dash = (v: string | null) => v ?? '–'
   return [
     { value: dash(d.gpsKm === null ? null : U.distance(d.gpsKm, u)), label: 'distance' },
@@ -257,7 +256,7 @@ function lagText(l: Lag): string {
 }
 
 /** Label / value lines for Details, in display order; missing metrics are left out (DriveSummary.lines). */
-export function lines(d: DriveSummary, u: Units): [string, string][] {
+export function lines(d: DriveSummary, u: U.Units): [string, string][] {
   const out: [string, string][] = []
   if (d.gpsKm !== null) {
     const beside = [d.canKm === null ? null : `CAN ${U.distance(d.canKm, u)}`,

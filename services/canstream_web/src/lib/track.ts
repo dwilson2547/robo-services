@@ -2,7 +2,7 @@
 // GPS fix, values in `columns` order), and how it is coloured: the app's RouteTrack.kt, so the
 // same drive shows the same colours on the phone and here.
 
-import { KM_PER_MI, type Units } from './units'
+import { KM_PER_MI, type Units, pressure } from './units'
 
 export interface Point {
   s: number
@@ -259,6 +259,14 @@ export function gText(p: Point): string | null {
     p.latG === null ? null : p.latG < 0 ? `turning left ${fmt(p.latG)}` : `turning right ${fmt(p.latG)}`,
   ].filter(Boolean)
   return parts.length ? parts.join(' · ') : null
+}
+
+/** "braking 14.7 psi (light)" for the cursor; from the on/off flag where there is no pressure. */
+export function brakeText(p: Point, u: Units): string | null {
+  const b = band('brake', p, u)
+  if (!b) return null
+  if (p.brakeKpa === null) return p.brakeOn ? 'braking' : 'brake off'
+  return b.label === 'off' ? 'brake off' : `braking ${pressure(p.brakeKpa, u)} (${b.label})`
 }
 
 /** "Road 4 of 5 · Rough" for the cursor; null where the second isn't rated. */

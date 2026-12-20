@@ -1,4 +1,4 @@
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import { useViewer } from '../App'
@@ -14,7 +14,9 @@ import { Timeline } from '../components/Timeline'
 import { driveTitle, stateLabel } from '../lib/format'
 import { type Moment, type MomentKind, momentColor, momentDetail, momentTitle, moments as momentsOf } from '../lib/moments'
 import { type DriveSummary, RATED_FROM_KPH, lines, parseSummary, roadShares, roadText, tiles } from '../lib/summary'
-import { COLOR_BY, type ColorBy, type Point, ROAD_BANDS, gText, has, legend, parseTrack, pointAt, roadText as pointRoadText } from '../lib/track'
+import {
+  COLOR_BY, type ColorBy, type Point, ROAD_BANDS, band, brakeText, gText, has, legend, parseTrack, pointAt, roadText as pointRoadText,
+} from '../lib/track'
 import * as U from '../lib/units'
 
 const NO_POINTS: Point[] = []
@@ -107,10 +109,20 @@ export function DrivePage() {
   )
 }
 
+/** The cursor's second, as the app's tapped moment: what the car was doing, its g, the road. */
 function readout(p: Point | null, u: U.Units): string {
   if (!p) return ''
-  return [`${U.duration(p.s)} into the drive`, p.kph === null ? null : U.speed(p.kph, u), gText(p), pointRoadText(p)]
-    .filter(Boolean).join(' · ')
+  const gear = band('gear', p, u)
+  return [
+    `${U.duration(p.s)} into the drive`,
+    p.kph === null ? null : U.speed(p.kph, u),
+    p.rpm === null ? null : `${Math.trunc(p.rpm)} rpm`,
+    p.throttlePct === null ? null : `throttle ${Math.trunc(p.throttlePct)}%`,
+    gear && `gear ${gear.label}`,
+    brakeText(p, u),
+    gText(p),
+    pointRoadText(p),
+  ].filter(Boolean).join(' · ')
 }
 
 function StateBanner({ s, onRefresh }: { s: AppSession; onRefresh: () => void }) {
@@ -176,7 +188,7 @@ function MapCard(props: {
   return (
     <div className="card">
       <div className="map-head">
-        <div role="group" aria-label="Colour the route by" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <div role="group" aria-label="Colour the route by" className="chips">
           {available.map((c) => (
             <button key={c.id} className="chip" aria-pressed={c.id === colorBy} onClick={() => setChosen(c.id)}>{c.label}</button>
           ))}
@@ -217,7 +229,7 @@ function MomentsCard(props: {
       <div className="map-head">
         <h2 style={{ margin: 0 }}>Moments</h2>
         {props.moments.length > 0 && (
-          <div role="group" aria-label="Show" style={{ display: 'flex', gap: 6 }}>
+          <div role="group" aria-label="Show" className="chips">
             {KINDS.map((k) => {
               const n = k.id === 'all' ? props.moments.length : props.moments.filter((m) => m.kind === k.id).length
               return <button key={k.id} className="chip" aria-pressed={kind === k.id} onClick={() => setKind(k.id)}>{k.label} {n}</button>
@@ -287,6 +299,7 @@ function SummaryRail(props: {
     )
   }
   const d = summary.data
+  const shares = d.road ? roadShares(d.road.kmByLevel, d.road.ratedKm) : []
   return (
     <>
       <div className="card" data-testid="summary-card">
@@ -304,14 +317,9 @@ function SummaryRail(props: {
         {d.road && d.road.axis !== null && d.road.ratedKm > 0 && (
           <>
             <RoadBar kmByLevel={d.road.kmByLevel} ratedKm={d.road.ratedKm} big />
-            <dl className="lines" style={{ marginTop: 12 }}>
-              {ROAD_BANDS.map((b, i) => (
-                <div key={b.label} style={{ display: 'contents' }}>
-                  <dt><span className="dot" style={{ '--c': b.color } as CSSProperties} />{b.label}</dt>
-                  <dd className="num">{Math.round(roadShares(d.road!.kmByLevel, d.road!.ratedKm)[i])}%</dd>
-                </div>
-              ))}
-            </dl>
+            <Lines numeric style={{ marginTop: 12 }} rows={ROAD_BANDS.map((b, i): Line => [
+              b.label, <><span className="dot" style={{ '--c': b.color } as CSSProperties} />{b.label}</>, `${Math.round(shares[i])}%`,
+            ])} />
             <p className="muted" style={{ fontSize: 13, marginBottom: 0 }}>
               Shares of the {U.distance(d.road.ratedKm, units)} driven at {U.speed(RATED_FROM_KPH, units)} or more ·{' '}
               {d.road.hits.length} {d.road.hits.length === 1 ? 'hit' : 'hits'}
@@ -321,6 +329,19 @@ function SummaryRail(props: {
         )}
       </div>
     </>
+  )
+}
+
+/** A row of a label/value list: its key, label and value. */
+type Line = [key: string, label: ReactNode, value: ReactNode]
+
+function Lines({ rows, numeric = false, style }: { rows: Line[]; numeric?: boolean; style?: CSSProperties }) {
+  return (
+    <dl className="lines" style={style}>
+      {rows.map(([key, label, value]) => (
+        <Fragment key={key}><dt>{label}</dt><dd className={numeric ? 'num' : undefined}>{value}</dd></Fragment>
+      ))}
+    </dl>
   )
 }
 
@@ -339,11 +360,7 @@ function GForceCard({ points, cursor, sum }: { points: Point[]; cursor: Point | 
     <div className="card" data-testid="gforce-card">
       <h2>G-force</h2>
       {plotted ? <GgPlot points={points} cursor={cursor} /> : <div className="muted">No g readings to plot for this drive.</div>}
-      {peaks.length > 0 && (
-        <dl className="lines" style={{ marginTop: 8 }}>
-          {peaks.map(([k, v]) => <div key={k} style={{ display: 'contents' }}><dt>{k}</dt><dd className="num">{v}</dd></div>)}
-        </dl>
-      )}
+      {peaks.length > 0 && <Lines numeric style={{ marginTop: 8 }} rows={peaks.map(([k, v]): Line => [k, k, v])} />}
     </div>
   )
 }
@@ -376,13 +393,11 @@ function DetailsCard({ s, sum, units }: { s: AppSession; sum: DriveSummary | nul
   return (
     <div className="card" data-testid="details-card">
       <h2>Details</h2>
-      <dl className="lines">
-        {(sum ? lines(sum, units) : []).map(([k, v]) => (
-          <div key={k} style={{ display: 'contents' }}><dt>{k}</dt><dd>{v}</dd></div>
-        ))}
-        <dt>Mode</dt><dd>{s.mode ?? '–'}</dd>
-        <dt>Recording</dt><dd className="num" style={{ wordBreak: 'break-all' }}>{s.source_session}</dd>
-      </dl>
+      <Lines rows={[
+        ...(sum ? lines(sum, units) : []).map(([k, v]): Line => [k, k, v]),
+        ['Mode', 'Mode', s.mode ?? '–'],
+        ['Recording', 'Recording', <span className="num" style={{ wordBreak: 'break-all' }}>{s.source_session}</span>],
+      ]} />
       <div style={{ marginTop: 16 }}>
         <button className="btn danger" disabled={recording} onClick={() => setConfirming(true)}
           title={recording ? "A drive can't be deleted while it's recording" : undefined}>

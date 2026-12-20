@@ -76,3 +76,34 @@ test('an unreachable server is named as such, not as a sign-out', async ({ page 
   await expect(page.getByRole('alert')).toContainText("Can't reach the server")
   await expect(page).toHaveURL('http://localhost:4173/')
 })
+
+test('a page of older drives that arrives after a car change is dropped', async ({ page }) => {
+  const one = fixture<{ vehicle_id: number | null }[]>('sessions')[1]
+  let releaseOlder: () => void = () => {}
+  const olderAsked = new Promise<void>((asked) => {
+    void page.route('**/api/app/sessions?*', async (route) => {
+      const q = new URL(route.request().url()).searchParams
+      if (q.get('vehicle_id')) return route.fulfill({ contentType: 'application/json', body: '[]' })
+      if (Number(q.get('offset')) === 0) {
+        const rows = Array.from({ length: 30 }, (_, i) => ({ ...one, source_session: `d${i}` }))
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify(rows) })
+      }
+      asked()
+      await new Promise<void>((release) => { releaseOlder = release })
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify([{ ...one, source_session: 'old' }]) })
+    })
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Load older drives' }).click()
+  await olderAsked
+  const car = page.getByRole('combobox', { name: 'Car' })
+  await car.click()
+  await car.fill('second')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('No drives in Second car')).toBeVisible()
+  const answered = page.waitForResponse((r) => r.url().includes('offset=30'))
+  releaseOlder()
+  await answered
+  await expect(page.getByText('No drives in Second car')).toBeVisible()
+  await expect(page.locator('table.drives tbody tr')).toHaveCount(0)
+})

@@ -4,7 +4,6 @@
 
 import type { Braking, Corner, DriveSummary, Hit } from './summary'
 import * as U from './units'
-import type { Units } from './units'
 
 export type Moment =
   | { kind: 'hit'; s: number; lat: number | null; lon: number | null; hit: Hit }
@@ -47,7 +46,7 @@ export function momentTitle(m: Moment): string {
 }
 
 /** The moment's numbers: "1.21 g · 31.1 mph", "0.38 g · 34 mph in · 21 mph apex · 33 mph out". */
-export function momentDetail(m: Moment, u: Units): string {
+export function momentDetail(m: Moment, u: U.Units): string {
   const sp = (kph: number | null, what: string) => (kph === null ? null : `${U.speed(kph, u)} ${what}`.trim())
   const parts = m.kind === 'hit'
     ? [U.g(m.hit.peakG), sp(m.hit.kph, '')]

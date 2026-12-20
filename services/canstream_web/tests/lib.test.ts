@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { stateLabel } from '../src/lib/format'
 import { momentColor, momentDetail, moments } from '../src/lib/moments'
 import { type SummaryResponse, lines, parseSummary, roadShares, roadText, tiles } from '../src/lib/summary'
-import { type Point, band, gScale, has, legend, parseTrack, pointAt, runs } from '../src/lib/track'
+import { type Point, band, brakeText, gScale, has, legend, parseTrack, pointAt, runs } from '../src/lib/track'
 import * as U from '../src/lib/units'
 
 const pt = (s: number, over: Partial<Point> = {}): Point => ({
@@ -36,6 +36,15 @@ describe('units', () => {
 })
 
 describe('track', () => {
+  it('says what the brake was doing as the app does: pressure when known, else the switch', () => {
+    expect(brakeText(pt(0, { brakeKpa: 8 }), 'imperial')).toBe('brake off')
+    expect(brakeText(pt(0, { brakeKpa: 100 }), 'imperial')).toBe('braking 14.5 psi (medium)')
+    expect(brakeText(pt(0, { brakeKpa: 100 }), 'metric')).toBe('braking 100 kPa (medium)')
+    expect(brakeText(pt(0, { brakeOn: true }), 'imperial')).toBe('braking')
+    expect(brakeText(pt(0, { brakeOn: false }), 'imperial')).toBe('brake off')
+    expect(brakeText(pt(0), 'imperial')).toBeNull()
+  })
+
   it('reads rows by column name and drops rows without a fix', () => {
     const t = parseTrack({
       source_session: 'x',

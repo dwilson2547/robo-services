@@ -2,6 +2,7 @@ import L from 'leaflet'
 import { useEffect, useRef } from 'react'
 
 import { type Moment, momentColor, momentDetail, momentTitle } from '../lib/moments'
+import * as C from '../lib/palette'
 import { type ColorBy, type Point, runs } from '../lib/track'
 import type { Units } from '../lib/units'
 
@@ -82,10 +83,10 @@ export function RouteMap(props: {
       }).addTo(layer)
     }
     const ends: [Point | undefined, string, string][] = [
-      [points[0], '#3FB950', 'Start'], [points[points.length - 1], '#FF7B72', 'End']]
+      [points[0], C.GOOD, 'Start'], [points[points.length - 1], C.BAD, 'End']]
     for (const [p, color, label] of ends) {
       if (p) {
-        L.circleMarker([p.lat, p.lon], { radius: 6, color: '#0D1117', weight: 2, fillColor: color, fillOpacity: 1, interactive: false })
+        L.circleMarker([p.lat, p.lon], { radius: 6, color: C.BG, weight: 2, fillColor: color, fillOpacity: 1, interactive: false })
           .bindTooltip(label).addTo(layer)
       }
     }
@@ -99,7 +100,7 @@ export function RouteMap(props: {
       if (mo.lat === null || mo.lon === null) continue
       const isHit = mo.kind === 'hit'
       const marker = L.circleMarker([mo.lat, mo.lon], {
-        radius: 7, color: isHit ? '#E6EDF3' : '#0D1117', weight: 2, fillColor: momentColor(mo), fillOpacity: 1,
+        radius: 7, color: isHit ? C.TEXT : C.BG, weight: 2, fillColor: momentColor(mo), fillOpacity: 1,
       })
       marker.bindTooltip(`${momentTitle(mo)} · ${momentDetail(mo, units)}`)
       marker.on('click', (e: L.LeafletMouseEvent) => {
@@ -125,7 +126,7 @@ export function RouteMap(props: {
     const at: L.LatLngTuple = [cursor.lat, cursor.lon]
     if (!cursorMark.current) {
       cursorMark.current = L.circleMarker(at, {
-        radius: 8, color: '#0D1117', weight: 3, fillColor: '#FFFFFF', fillOpacity: 1, interactive: false,
+        radius: 8, color: C.BG, weight: 3, fillColor: C.CURSOR, fillOpacity: 1, interactive: false,
       }).addTo(m)
     } else {
       cursorMark.current.setLatLng(at)
