@@ -4,8 +4,10 @@ Status: **step 1 in progress** (2026-12-19). 1a and 1b are done: vehicle-state `
 deployed and all 51 drives are back-filled. 1c's `road.py` is written and calibrated with starting
 values. The anchor check passed on 2026-12-20 and the bands stay as they are. 1d and 1e are live
 since 2026-12-20 (registry and drive-summary `20261220-road-v1`, migration 0013; all 51 summaries
-on metrics 9), with a per-car road scale the user asked for. No scales are set yet. Next is 1f,
-the app, by PR, on the user's go. Steps 2 and 3 are an
+on metrics 9), with a per-car road scale the user asked for. No scales are set yet (the EcoSport's
+2.4 waits for the user's OK to write it). 1f is written as CANStream 0.9.0, canstream PR #13
+(2026-12-20), with a road scale dialog and the map gesture fix the user raised; it waits for CI, the
+merge, then the phone check. Steps 2 and 3 are an
 outline only: ask before starting them. Pattern followed: the G-force route view (CANStream 0.7.0,
 `services/drive_summary/app/gforce.py`) and the corner plan (`2026-12-12-corner-and-lap-metrics.md`).
 
@@ -192,6 +194,13 @@ ones.
 - The tapped-moment panel shows e.g. "Road 4 of 5 · Rough · 43 mph".
 - The summary details show rated distance per level and the hit count.
 - Cached routes are fetched again once to pick up the new columns, as in 0.7.0.
+- 📋 Written 2026-12-20 as canstream PR #13. Changes from the list above: hit markers show only
+  while the Road chip is selected (they are road information, and about 14 a drive would crowd the
+  corner markers); the legend has a grey "not rated" entry; the summary details give each level's
+  share of the rated distance; a road scale dialog (Settings › Vehicles › Edit › Road scale) adds,
+  changes and removes entries one at a time. Also in it: the session and track maps keep every
+  gesture that starts on them (the user found they panned only sideways inside the scrolling
+  page).
 
 ## Checks before step 1 counts as done
 
