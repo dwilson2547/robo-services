@@ -2,7 +2,8 @@
 
 Status: **step 1 in progress** (2026-12-19). 1a and 1b are done: vehicle-state `20261219-road-v1` is
 deployed and all 51 drives are back-filled. 1c's `road.py` is written and calibrated with starting
-values; nothing uses it yet. Waiting on the anchor check with the user (checkpoint 3). Steps 2 and 3 are an
+values; nothing uses it yet. The anchor check passed on 2026-12-20 and the bands stay as they are.
+Next is order item 4 (1d and 1e), waiting on the user's go. Steps 2 and 3 are an
 outline only: ask before starting them. Pattern followed: the G-force route view (CANStream 0.7.0,
 `services/drive_summary/app/gforce.py`) and the corner plan (`2026-12-12-corner-and-lap-metrics.md`).
 
@@ -126,8 +127,9 @@ vehicle_state image is built, run it report-only over every drive, then with `--
   100 m cells repeat better than 50 m ones on the crude measure (0.52 against 0.49).
 - **Levels 1–5:** Smooth, Good, Fair, Rough, Very rough. ✅ Starting bands (`BANDS_VERSION` 1): the
   quintiles of the smoothed index over the Impala's 1,256 rated km, so each level starts at about
-  a fifth of the distance. Levels 2–5 start at 1.33, 1.73, 2.16 and 2.70 m/s². 📋 The anchor
-  check below tunes them.
+  a fifth of the distance. Levels 2–5 start at 1.33, 1.73, 2.16 and 2.70 m/s². ✅ Kept after
+  the anchor check (check 3, 2026-12-20). A later change bumps `BANDS_VERSION`, and summaries
+  recompute.
 - **Hits (pothole markers):** rows at 20 km/h or more where `vert_peak` ≥ P and ≥ m × the median
   `vert_peak` of the other rows within ±100 m. Only rows at 20 km/h or more count as the road
   around, because a stop's idle rows all sit at one distance and would pull the median down. At
@@ -181,8 +183,13 @@ endpoint passes the block through unchanged.
    the bands move until those stretches land where the user would put them. Record the bands and
    the date here. 📋 Map made 2026-12-19, outside the repo because it holds locations: 100 m
    stretches, every drive and the hits. The user can mark a stretch with the level they'd give it,
-   or a hit as real or not, and copy their answers back.
-4. Hits checked against places the user knows (a pothole, a rail crossing).
+   or a hit as real or not, and copy their answers back. ✅ 2026-12-20: the user judged the map
+   right overall and confirmed 8 stretches from memory on the level shown: 2 Smooth, 2 Good and
+   4 Very rough. Two other answers that differed were mis-clicks, not corrections. None of the 8
+   was Fair or Rough, so the middle edges have no anchor yet. Bands v1 kept. The answers are kept
+   outside the repo.
+4. Hits checked against places the user knows (a pothole, a rail crossing). Not done yet: no
+   hits were marked on the map (2026-12-20).
 5. On the phone, on a real drive: chip, colours, markers, tap readout and summary. Add a CHANGELOG
    note, as for 0.7.0 and 0.8.0.
 
