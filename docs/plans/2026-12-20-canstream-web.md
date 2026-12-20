@@ -1,7 +1,9 @@
 # CANStream website
 
-Status 2026-12-20: plan, waiting for the user's go on step 1. The mockup (a design canvas the user reviewed
-on 2026-12-20, private to them) was approved as drawn, with the decisions below.
+Status 2026-12-20: step 1 deployed at `canstream.danwils.com` (site image `20261220-web-v3`, registry
+`20261220-web-v1`); waiting for the user's check with their own account (step 1's real-world run) before
+step 2. The mockup (a design canvas the user reviewed on 2026-12-20, private to them) was approved as
+drawn, with the decisions below.
 
 ## What it is
 
@@ -21,24 +23,24 @@ The user's (2026-12-20):
   registry stays as it is (its admin UI and hosts are untouched).
 - Tracks, Settings and Admin follow the drawn layout and needn't be drawn first.
 
-Proposed here (📐, for the user to confirm with step 1):
+Proposed here and agreed with the user's go on step 1 (2026-12-20):
 
-- 📐 **Code home: `services/canstream_web/`** in this repo: the API, the site and the chart Argo already
+- **Code home: `services/canstream_web/`** in this repo: the API, the site and the chart Argo already
   deploys sit together, and if the site replaces the registry later, that's a move inside one repo. It
   follows this repo's rules: neutral test coordinates, no places in code, tests or docs.
-- 📐 **The registry stays the API and the owner of the data.** The site's backend changes are additions to
+- **The registry stays the API and the owner of the data.** The site's backend changes are additions to
   it (new tables through Alembic, new routes, the share checks), not a second service on its database.
   Nothing existing changes for the phone app.
-- 📐 **Sign-in: the same authentik application as the phone app** (the `phone-gateway` provider, a public
+- **Sign-in: the same authentik application as the phone app** (the `phone-gateway` provider, a public
   client), with the site's address added to its redirect URIs in
   `infra/cluster-config/authentik/blueprints/phone-gateway.yaml`. Why: the registry's token check
   (`app/auth.py`) then works unchanged; the login gate is the same group (`phone-gateway-users`); and a
   drive's owner is matched by `sessions.user_sub`, which is per provider (`sub_mode: hashed_user_id`,
   `issuer_mode: per_provider`), so the same provider is what guarantees the site sees the same `sub` as
   the app.
-- 📐 **One address for site and API:** the `canstream.danwils.com` ingress sends `/api/app` to the registry
+- **One address for site and API:** the `canstream.danwils.com` ingress sends `/api/app` to the registry
   and everything else to the site's container, so the browser makes same-origin calls (no CORS).
-- 📐 **Stack: what the registry's UI already uses** (React 18, Vite, TypeScript, react-router, Leaflet),
+- **Stack: what the registry's UI already uses** (React 18, Vite, TypeScript, react-router, Leaflet),
   built into a small static-file image.
 
 ## Steps
@@ -51,10 +53,11 @@ Each step ends deployed and checked in a browser with the user's account, before
   PKCE, silent refresh), Drives (your drives, newest first, filters), the Drive page (map coloured by
   speed, road or G-force; the timeline with one cursor across map and charts; Moments; summary, road,
   G-force and details), Delete drive with a confirmation.
-- Data from routes the app already uses: `/sessions`, `/sessions/{id}/summary`, `/sessions/{id}/track`,
-  `/sessions/{id}/frames`. ⚠ unverified: whether the track carries everything the timeline draws (speed,
-  road level, lateral g per second); if not, one read-only route for the per-second series (from
-  `telemetry.vehicle_state`) joins this step.
+- Data: `/me`, `/vehicles`, `/sessions`, `/sessions/{id}/summary` and `/sessions/{id}/track`, as the app
+  uses them. The track carries every per-second series the timeline and the cursor readout draw, so
+  `/frames` isn't used and no new per-second route was needed. Added to the registry, additively: one
+  drive by id (`GET /sessions/{id}`, for a drive opened by its link), a `vehicle_id` filter on
+  `/sessions`, and the road shares in the list's headline (for the list's road bar).
 - Deploy: an image (`dwilson2547/robo-services-canstream-web`), a Deployment, Service and public ingress
   in `helm/robo-services` (external-dns public label, cert-manager, the `pubsecure` entry point, like
   `registry-public-ingress.yaml`); the redirect URI in the `phone-gateway` blueprint.
@@ -63,6 +66,11 @@ Each step ends deployed and checked in a browser with the user's account, before
   user's account: sign in, open the Dec 17 Impala drive, compare its numbers with the phone's.
 - Failure cases: signed out mid-session (re-sign-in, no lost page), API down (error state with retry),
   a drive still uploading (partial data shown as such), a drive with no summary yet.
+- Done 2026-12-20: three test layers (unit; Playwright with the API mocked; Playwright against a local
+  stack of the real registry, Postgres and a fake sign-in server, `services/canstream_web/README.md`), a
+  correctness and a quality review, deployed. Two release snags, written up in
+  `docs/issues/2026_12_20_canstream_web_first_release_snags.md`. Not done: the run with the user's
+  account.
 
 ### 2. Cars, Tracks and Settings
 

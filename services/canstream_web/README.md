@@ -12,6 +12,9 @@ sign-in. Plan and later steps (live view, sharing, tracks): `docs/plans/2026-12-
   to `/config.json` when it starts (`CANSTREAM_*` variables, `nginx/`).
 - Refresh runs once at a time across tabs (Web Locks), because the provider replaces the
   refresh token on every use.
+- The provider's revoke endpoint sends no CORS headers either (its exchange endpoint does), so
+  sign-out sends the revoke call as `no-cors`. The fake sign-in server in `stack/` answers the
+  same way.
 
 ## Develop
 
@@ -62,4 +65,5 @@ docker build -t dwilson2547/robo-services-canstream-web:$tag services/canstream_
 
 Then set `canstreamWeb.image.tag` in `helm/robo-services/values.yaml` and push. Argo deploys
 the `robo-services` app; refresh it and watch the rollout. The site needs the registry
-version that has `GET /sessions/{id}` and the `vehicle_id` filter (`registry.image.tag`).
+version that has `GET /sessions/{id}` and the `vehicle_id` filter (`registry.image.tag`
+`20261220-web-v1` or later).
