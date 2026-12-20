@@ -7,13 +7,19 @@ import {
   SignInFailed, isSignedIn, onSignInChange, secondsSinceSignIn, signIn, signOut, completeSignIn,
 } from './auth/session'
 import { ErrorState, Loading } from './components/States'
-import { getUnits, type Units } from './lib/units'
+import { getUnits, saveUnits, type Units } from './lib/units'
+import { CarsPage } from './pages/CarsPage'
 import { DrivePage } from './pages/DrivePage'
 import { DrivesPage } from './pages/DrivesPage'
+import { SettingsPage } from './pages/SettingsPage'
+import { FindTracksPage, TrackPage, TracksPage } from './pages/TracksPage'
 
 interface Viewer {
   me: Me
   units: Units
+  setUnits: (u: Units) => void
+  /** Signs out here and shows the signed-out prompt. */
+  signOut: () => Promise<void>
 }
 
 const ViewerContext = createContext<Viewer | null>(null)
@@ -31,6 +37,13 @@ export default function App() {
       <Route element={<SignedInLayout />}>
         <Route index element={<DrivesPage />} />
         <Route path="drives/:id" element={<DrivePage />} />
+        <Route path="cars" element={<CarsPage />} />
+        <Route path="cars/new" element={<CarsPage isNew />} />
+        <Route path="cars/:id" element={<CarsPage />} />
+        <Route path="tracks" element={<TracksPage />} />
+        <Route path="tracks/find" element={<FindTracksPage />} />
+        <Route path="tracks/:id" element={<TrackPage />} />
+        <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>
@@ -76,13 +89,19 @@ function SignedInLayout() {
 
 function SignedInShell({ onSignedOut }: { onSignedOut: () => void }) {
   const me = useResource(getMe, [])
+  const [units, setUnitsState] = useState(getUnits)
+  const setUnits = useCallback((u: Units) => {
+    saveUnits(u)
+    setUnitsState(u)
+  }, [])
+  const signOutHere = useCallback(() => signOut().then(onSignedOut), [onSignedOut])
   if (me.status === 'loading') return <main><Loading what="your account" /></main>
   if (me.status === 'error') {
     return <main><ErrorState title="Can't reach CANStream" message={me.error.message} onRetry={me.reload} /></main>
   }
   return (
-    <ViewerContext.Provider value={{ me: me.data, units: getUnits() }}>
-      <TopBar me={me.data} onSignedOut={onSignedOut} />
+    <ViewerContext.Provider value={{ me: me.data, units, setUnits, signOut: signOutHere }}>
+      <TopBar me={me.data} onSignOut={signOutHere} />
       <main>
         <Outlet />
       </main>
@@ -90,7 +109,7 @@ function SignedInShell({ onSignedOut }: { onSignedOut: () => void }) {
   )
 }
 
-function TopBar({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
+function TopBar({ me, onSignOut }: { me: Me; onSignOut: () => Promise<void> }) {
   const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
   const menu = useRef<HTMLDivElement>(null)
@@ -109,6 +128,9 @@ function TopBar({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
         <NavLink to="/" end className={({ isActive }) => (isActive || pathname.startsWith('/drives/') ? 'active' : '')}>
           Drives
         </NavLink>
+        <NavLink to="/cars">Cars</NavLink>
+        <NavLink to="/tracks">Tracks</NavLink>
+        <NavLink to="/settings">Settings</NavLink>
       </nav>
       <div className="account" ref={menu}>
         <button className="btn small" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen((o) => !o)}>
@@ -118,7 +140,7 @@ function TopBar({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
           <div className="account-menu">
             <p>{me.name}</p>
             <p className="muted">{me.email}</p>
-            <button className="btn" onClick={() => void signOut().then(onSignedOut)}>Sign out</button>
+            <button className="btn" onClick={() => void onSignOut()}>Sign out</button>
           </div>
         )}
       </div>

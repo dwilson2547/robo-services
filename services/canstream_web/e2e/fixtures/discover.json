@@ -1,0 +1,25 @@
+{
+ "token": "test-search",
+ "origin": [10.0, 20.0],
+ "origin_label": "ZIP 00000",
+ "candidates": [
+  {
+   "index": 0,
+   "name": "Found Raceway",
+   "geometry_type": "Polygon",
+   "center": [10.05, 20.05],
+   "distance_km": 7.8,
+   "already_imported": false,
+   "geometry": {"type": "Polygon", "coordinates": [[[20.05, 10.05], [20.056, 10.05], [20.056, 10.053], [20.05, 10.053], [20.05, 10.05]]]}
+  },
+  {
+   "index": 1,
+   "name": "Test Circuit",
+   "geometry_type": "Polygon",
+   "center": [10.011, 20.012],
+   "distance_km": 1.7,
+   "already_imported": true,
+   "geometry": {"type": "Polygon", "coordinates": [[[20.01, 10.01], [20.014, 10.01], [20.014, 10.012], [20.01, 10.012], [20.01, 10.01]]]}
+  }
+ ]
+}

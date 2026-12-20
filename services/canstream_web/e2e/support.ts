@@ -30,17 +30,81 @@ export async function signedIn(page: Page): Promise<void> {
 const json = (route: Route, status: number, body: unknown) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
 
+interface Car { id: number; name: string; can_filter: number[]; [k: string]: unknown }
+interface Scale { id: number; valid_from: string; scale: number; note: string | null }
+interface Phone { device_id: string; upload_key_at: string | null }
+
+/** What the mocked API holds for one test: it changes as the page saves, as the registry would. */
+export interface ApiState {
+  cars: Car[]
+  scales: Record<number, Scale[]>
+  phones: Phone[]
+  /** every write the page sent: method, path and body */
+  writes: { method: string; path: string; body: unknown }[]
+}
+
 /**
  * The app API from the recorded fixtures, as the registry answers: another user's or an unknown
- * drive is a 404, a drive with no rows has an empty track. Later page.route calls override it.
+ * drive is a 404, a drive with no rows has an empty track; cars, road scales and phone keys change
+ * when the page writes them. Later page.route calls override it.
  */
-export async function recordedApi(page: Page): Promise<void> {
+export async function recordedApi(page: Page): Promise<ApiState> {
+  const state: ApiState = {
+    cars: fixture<Car[]>('vehicles'),
+    scales: { 1: fixture<Scale[]>('road-scales-1'), 2: fixture<Scale[]>('road-scales-2') },
+    phones: fixture<Phone[]>('devices'),
+    writes: [],
+  }
+  let nextId = 100
+  const byFrom = (a: Scale, b: Scale) => a.valid_from.localeCompare(b.valid_from)
   await page.route('**/api/app/**', async (route) => {
     const req = route.request()
     const url = new URL(req.url())
     const p = url.pathname.replace('/api/app', '')
+    const method = req.method()
+    const body = req.postData() ? JSON.parse(req.postData()!) : undefined
+    if (method !== 'GET') state.writes.push({ method, path: p, body })
     if (p === '/me') return json(route, 200, fixture('me'))
-    if (p === '/vehicles') return json(route, 200, fixture('vehicles'))
+    if (p === '/dbcs') return json(route, 200, fixture('dbcs'))
+    if (p === '/vehicles' && method === 'POST') {
+      const car = { ...body, can_filter: [...new Set<number>(body.can_filter)].sort((a, b) => a - b), id: nextId++,
+        created_at: '2026-12-20T12:00:00Z', updated_at: '2026-12-20T12:00:00Z' }
+      state.cars.push(car)
+      return json(route, 201, car)
+    }
+    if (p === '/vehicles') return json(route, 200, [...state.cars].sort((a, b) => a.name.localeCompare(b.name)))
+    const car = p.match(/^\/vehicles\/(\d+)$/)
+    if (car) {
+      const i = state.cars.findIndex((c) => c.id === Number(car[1]))
+      if (i < 0) return json(route, 404, { detail: 'vehicle not found' })
+      if (method === 'DELETE') {
+        state.cars.splice(i, 1)
+        return route.fulfill({ status: 204 })
+      }
+      state.cars[i] = { ...state.cars[i], ...body, updated_at: '2026-12-20T12:00:00Z' }
+      return json(route, 200, state.cars[i])
+    }
+    const scales = p.match(/^\/vehicles\/(\d+)\/road-scales(?:\/(\d+))?$/)
+    if (scales) {
+      const carId = Number(scales[1])
+      const list = (state.scales[carId] ??= [])
+      if (method === 'POST') {
+        const same = list.find((s) => Date.parse(s.valid_from) === Date.parse(body.valid_from))
+        if (same) Object.assign(same, { scale: body.scale, note: body.note })
+        else list.push({ ...body, id: nextId++ })
+      }
+      if (method === 'DELETE') state.scales[carId] = list.filter((s) => s.id !== Number(scales[2]))
+      return json(route, 200, [...state.scales[carId]].sort(byFrom))
+    }
+    if (p === '/tracks') return json(route, 200, fixture('tracks'))
+    if (p === '/tracks/discover') return json(route, 200, fixture('discover'))
+    if (p === '/tracks/ingest') return json(route, 200, { ingested: [{ id: nextId++ }], skipped: [] })
+    if (p === '/devices') return json(route, 200, state.phones)
+    const key = p.match(/^\/devices\/([^/]+)\/upload-key$/)
+    if (key && method === 'DELETE') {
+      state.phones = state.phones.map((d) => (d.device_id === decodeURIComponent(key[1]) ? { ...d, upload_key_at: null } : d))
+      return route.fulfill({ status: 204 })
+    }
     if (p === '/sessions') {
       const car = url.searchParams.get('vehicle_id')
       const all = fixture<{ vehicle_id: number | null }[]>('sessions')
@@ -59,11 +123,12 @@ export async function recordedApi(page: Page): Promise<void> {
     }
     return json(route, 404, { detail: 'not found' })
   })
+  return state
 }
 
-/** The usual start: blank tiles, signed in, the recorded API. */
-export async function standard(page: Page): Promise<void> {
+/** The usual start: blank tiles, signed in, the recorded API (its state, to see what the page wrote). */
+export async function standard(page: Page): Promise<ApiState> {
   await blankTiles(page)
   await signedIn(page)
-  await recordedApi(page)
+  return recordedApi(page)
 }

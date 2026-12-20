@@ -41,8 +41,15 @@ const fixtures = {
   'summary-stack-a': await get('/sessions/stack-a/summary'),
   'track-stack-a': await get('/sessions/stack-a/track'),
   'track-stack-rec': await get('/sessions/stack-rec/track'),
+  // plan step 2: Cars, Tracks, Settings
+  dbcs: await get('/dbcs'),
+  'road-scales-1': await get('/vehicles/1/road-scales'),
+  'road-scales-2': await get('/vehicles/2/road-scales'),
+  tracks: await get('/tracks'),
+  devices: await get('/devices'),
 }
 if (fixtures.sessions.length !== 3) throw new Error(`expected the 3 seeded drives, got ${fixtures.sessions.length}: re-seed first`)
+if (!fixtures.devices.some((d) => d.upload_key_at)) throw new Error('the seeded phone has no upload key: re-seed first')
 fs.mkdirSync(OUT, { recursive: true })
 for (const [name, body] of Object.entries(fixtures)) {
   fs.writeFileSync(path.join(OUT, `${name}.json`), JSON.stringify(body, null, 1) + '\n')

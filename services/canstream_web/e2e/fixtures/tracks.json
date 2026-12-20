@@ -1,0 +1,82 @@
+[
+ {
+  "id": 2,
+  "name": "Other Oval",
+  "source": "osm",
+  "center": [
+   10.3015,
+   20.302500000000002
+  ],
+  "distance_km": null,
+  "has_start_line": false,
+  "added_by_me": false,
+  "geometry": {
+   "type": "LineString",
+   "coordinates": [
+    [
+     20.3,
+     10.3
+    ],
+    [
+     20.305,
+     10.3
+    ],
+    [
+     20.305,
+     10.303
+    ]
+   ]
+  },
+  "start_line": null
+ },
+ {
+  "id": 1,
+  "name": "Test Circuit",
+  "source": "osm",
+  "center": [
+   10.011,
+   20.012
+  ],
+  "distance_km": null,
+  "has_start_line": true,
+  "added_by_me": true,
+  "geometry": {
+   "type": "Polygon",
+   "coordinates": [
+    [
+     [
+      20.01,
+      10.01
+     ],
+     [
+      20.014000000000003,
+      10.01
+     ],
+     [
+      20.014000000000003,
+      10.012
+     ],
+     [
+      20.01,
+      10.012
+     ],
+     [
+      20.01,
+      10.01
+     ]
+    ]
+   ]
+  },
+  "start_line": {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     20.012,
+     10.01
+    ]
+   },
+   "properties": {}
+  }
+ }
+]

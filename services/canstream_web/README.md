@@ -1,7 +1,7 @@
 # CANStream website
 
-The CANStream app's drives in a browser, at canstream.danwils.com. Everything is behind a
-sign-in. Plan and later steps (live view, sharing, tracks): `docs/plans/2026-12-20-canstream-web.md`.
+The CANStream app's drives, cars, tracks and settings in a browser, at canstream.danwils.com.
+Everything is behind a sign-in. Plan and later steps (live view, sharing, tracks): `docs/plans/2026-12-20-canstream-web.md`.
 
 - React 18 + TypeScript + Vite, react-router, plain Leaflet with OpenStreetMap tiles.
 - No backend of its own. The registry's app API (`/api/app/*`, the one the phone uses) serves
@@ -15,6 +15,12 @@ sign-in. Plan and later steps (live view, sharing, tracks): `docs/plans/2026-12-
 - The provider's revoke endpoint sends no CORS headers either (its exchange endpoint does), so
   sign-out sends the revoke call as `no-cors`. The fake sign-in server in `stack/` answers the
   same way.
+- A car's save sends every field, as the registry's VehicleIn takes them. The registry keeps a
+  field a client leaves out, because the phone's save never sends `notes`.
+- A CAN filter saved here reaches the dongle only when the car is next picked in the app: the
+  app copies it to the dongle on that pick, not when its car list refreshes.
+- The router is a data router (`createBrowserRouter` in `main.tsx`), so the car editor can hold
+  back navigation while it has unsaved changes (`useBlocker`).
 
 ## Develop
 
@@ -30,9 +36,9 @@ npm run dev        # http://localhost:5173, API proxied to localhost:8088 (vite.
 
 | Command | What it runs |
 |---|---|
-| `npm test` | Unit tests (vitest): formatting, moments, colour scales, sign-in and refresh |
-| `npm run test:e2e` | Browser tests on the built site. The API answers come from `e2e/fixtures/`, recorded from the real stack. These tests cover states the stack can't easily reach: servers down, refusals, long lists, a sign-in that won't hold |
-| `npm run test:stack` | Browser tests against the real stack: sign-in, refresh, the registry refusing an expired access, revocation, the loop guard, sign-out, two users kept apart, a real delete |
+| `npm test` | Unit tests (vitest): formatting, moments, colour scales, sign-in and refresh, CAN filters as the app reads them, road-scale dates, track outlines |
+| `npm run test:e2e` | Browser tests on the built site. The API answers come from `e2e/fixtures/`, recorded from the real stack. Cars, road scales and phone keys change as the page writes them (`e2e/support.ts`), and each test can see what was sent. These tests cover states the stack can't easily reach: servers down, refusals, long lists, a sign-in that won't hold, an OpenStreetMap search (a handwritten answer, `e2e/fixtures/discover.json`) |
+| `npm run test:stack` | Browser tests against the real stack: sign-in, refresh, the registry refusing an expired access, revocation, the loop guard, sign-out, two users kept apart, a real delete, a car edit followed by a phone-style save, road-scale entries, the seeded tracks, an upload-key revoke |
 
 The real stack is `stack/` (docker compose, project `canstream-web-stack`). It contains:
 
@@ -44,13 +50,14 @@ The real stack is `stack/` (docker compose, project `canstream-web-stack`). It c
 - a front proxy on http://localhost:8088.
 
 ```bash
-stack/stack.sh up     # build, start from empty, seed synthetic drives (stack/seed/seed.py)
+stack/stack.sh up     # build, start from empty, seed synthetic drives, cars, phones and tracks (stack/seed/seed.py)
 npm run test:stack    # changes the stack: run `up` again before a second run
 stack/stack.sh down   # remove it, volumes included
 ```
 
 Re-record the mocked tests' fixtures after an API change, from a freshly seeded stack:
-`node stack/record-fixtures.mjs`.
+`node stack/record-fixtures.mjs`. The stack never calls OpenStreetMap: track search is tested
+only in the mocked tests.
 
 ## Release
 

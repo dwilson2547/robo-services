@@ -139,3 +139,77 @@ test('deleting a drive removes it from the registry', async ({ page }) => {
   await page.goto('/drives/stack-empty')
   await expect(page.getByText('Drive not found')).toBeVisible()
 })
+
+// plan step 2: Cars, Tracks and Settings against the real registry
+
+const carField = (page: Page, name: string) => page.locator('.editor-pane').getByRole('textbox', { name, exact: true })
+
+test('a car edited on the site is kept by the registry, and a save from the phone keeps its notes', async ({ page }) => {
+  const errors: string[] = []
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+  await page.goto('/cars/1')
+  await expect(carField(page, 'CAN filter')).toHaveValue('C9, 3E9')
+  await carField(page, 'Notes').fill('Dongle under the dash')
+  await carField(page, 'CAN filter').fill('c9 1e5')
+  const dbc = page.getByRole('combobox', { name: /^DBC/ })
+  await dbc.click()
+  await dbc.fill('dbc b')
+  await page.keyboard.press('Enter')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('All changes saved')).toBeVisible()
+
+  // a save as the phone app makes it: every field but notes (Vehicle.toJson)
+  const bearer = await page.evaluate(() => JSON.parse(localStorage.getItem('canstream.auth')!).accessToken as string)
+  const phoneSave = await page.request.put('/api/app/vehicles/1', {
+    headers: { Authorization: `Bearer ${bearer}` },
+    data: { name: 'Test car', year: 2020, make: 'Make', model: 'Model', can_filter: [0xc9, 0x1e5], dbc_id: 2 },
+  })
+  expect(phoneSave.status()).toBe(200)
+
+  await page.reload()
+  await expect(carField(page, 'Notes')).toHaveValue('Dongle under the dash')
+  await expect(carField(page, 'CAN filter')).toHaveValue('C9, 1E5')
+  await expect(dbc).toHaveValue('Test DBC B')
+  expect(errors).toEqual([])
+})
+
+test('road-scale entries added and removed on the site are the registry\'s', async ({ page }) => {
+  const rows = page.locator('table.scales tbody tr')
+  await page.goto('/cars/1')
+  await expect(rows).toHaveText([/×1\s*Always/])
+  // a date after every seeded drive: nothing is re-rated, so the drive tests above stay as they are
+  const add = page.locator('.scale-add')
+  await add.getByRole('textbox', { name: 'Factor', exact: true }).fill('1.5')
+  await add.getByRole('textbox', { name: 'From', exact: true }).fill('2030-01-01')
+  await add.getByRole('textbox', { name: 'Note', exact: true }).fill('stack test')
+  await add.getByRole('button', { name: 'Add' }).click()
+  await expect(rows.first()).toContainText('×1.5')
+  await page.reload()
+  await expect(rows).toHaveText([/×1\.5\s*Jan 1, 2030\s*stack test/, /×1\s*Before that/])
+
+  await page.getByRole('button', { name: 'Remove…' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click()
+  await expect(rows).toHaveText([/×1\s*Always/])
+  await page.reload()
+  await expect(rows).toHaveText([/×1\s*Always/])
+})
+
+test('the seeded tracks come from the registry, outline and start line', async ({ page }) => {
+  await page.goto('/tracks')
+  const rows = page.locator('.track-list > li')
+  await expect(rows).toHaveText([/Other Oval\s*no start line/, /Test Circuit\s*added by you · start line set/])
+  await rows.filter({ hasText: 'Test Circuit' }).click()
+  await expect(page.getByTestId('track-map').locator('path.leaflet-interactive')).toHaveCount(2)
+})
+
+test('revoking a phone\'s upload key on the site removes it from the registry', async ({ page }) => {
+  const phones = page.locator('table.devices tbody tr')
+  await page.goto('/settings')
+  // only the driver's phones, never the other user's
+  await expect(phones).toHaveText([/Test phone.*Since/, /stack-old-phone.*None/])
+  await phones.first().getByRole('button', { name: 'Revoke…' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Revoke' }).click()
+  await expect(phones.first()).toContainText('None')
+  await page.reload()
+  await expect(phones.first()).toContainText('None')
+})

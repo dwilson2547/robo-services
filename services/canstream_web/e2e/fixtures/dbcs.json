@@ -1,0 +1,12 @@
+[
+ {
+  "id": 1,
+  "name": "Test DBC A",
+  "notes": "Made up for the tests"
+ },
+ {
+  "id": 2,
+  "name": "Test DBC B",
+  "notes": null
+ }
+]

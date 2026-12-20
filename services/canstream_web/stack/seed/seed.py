@@ -10,6 +10,10 @@ writes them in production. drive-summary (its own container) then summarises the
 - `stack-rec`: the test driver's drive still recording (frames arriving now, no end).
 - `stack-empty`: the test driver's drive whose frames never arrived (no route, no summary).
 - `stack-other`: another user's drive, which the test driver must not see.
+
+Plan step 2 (Cars, Tracks, Settings) adds: two DBCs; "Test car" on the first with a CAN filter;
+"Second car" with a ×2.4 road scale; the driver's phone with an upload key and an old phone without one; a track the
+driver added (outline and start line) and one the other user added, both by the neutral point.
 """
 
 from __future__ import annotations
@@ -24,7 +28,17 @@ from datetime import UTC, datetime, timedelta
 sys.path.insert(0, "/stack")
 
 from app.db import SessionLocal  # noqa: E402
-from app.models import RecordingSession, SessionFrame, SessionSummary, User, Vehicle  # noqa: E402
+from app.models import (  # noqa: E402
+    Dbc,
+    Device,
+    RecordingSession,
+    SessionFrame,
+    SessionSummary,
+    Track,
+    User,
+    Vehicle,
+    VehicleRoadScale,
+)
 from vsapp.store import COLUMNS, Store  # noqa: E402
 
 START = (10.0, 20.0)
@@ -122,10 +136,37 @@ def main() -> int:
         other = User(name="Other Driver", email="other@example.com", sub="stack-sub-2")
         db.add_all([driver, other])
         db.flush()
-        car = Vehicle(user_id=driver.id, name="Test car", year=2020, make="Make", model="Model")
+        dbc_a = Dbc(name="Test DBC A", content="VERSION \"\"\n", sha256="a" * 64, notes="Made up for the tests")
+        dbc_b = Dbc(name="Test DBC B", content="VERSION \"\"\n", sha256="b" * 64)
+        db.add_all([dbc_a, dbc_b])
+        db.flush()
+        car = Vehicle(user_id=driver.id, name="Test car", year=2020, make="Make", model="Model", dbc_id=dbc_a.id,
+                      can_filter=[0x0C9, 0x3E9])
         spare = Vehicle(user_id=driver.id, name="Second car")
         db.add_all([car, spare])
         db.flush()
+        # on the car without drives: a scale on "Test car" would re-rate stack-a, whose road levels the drive tests check
+        db.add(VehicleRoadScale(vehicle_id=spare.id, valid_from=datetime(2026, 11, 24, tzinfo=UTC), scale=2.4,
+                                note="test mount"))
+        db.add_all([
+            Device(device_id=DEVICE, display_name="Test phone", user_id=driver.id, source="app", last_seen_at=now,
+                   upload_key="test public key", upload_key_sub=driver.sub, upload_key_at=now - timedelta(days=3)),
+            Device(device_id="stack-old-phone", display_name="stack-old-phone", user_id=driver.id, source="app",
+                   last_seen_at=now - timedelta(days=30)),
+            Device(device_id="other-phone", display_name="Other phone", user_id=other.id, source="app",
+                   last_seen_at=now, upload_key="other key", upload_key_sub=other.sub, upload_key_at=now),
+        ])
+        lat0, lon0 = START
+        ring = [[lon0 + 0.01 + dx, lat0 + 0.01 + dy] for dx, dy in ((0, 0), (0.004, 0), (0.004, 0.002), (0, 0.002), (0, 0))]
+        db.add_all([
+            Track(name="Test Circuit", source="osm", added_by_user_id=driver.id,
+                  geometry={"type": "Polygon", "coordinates": [ring]},
+                  start_line={"type": "Feature", "properties": {},
+                              "geometry": {"type": "Point", "coordinates": [lon0 + 0.012, lat0 + 0.01]}}),
+            Track(name="Other Oval", source="osm", added_by_user_id=other.id,
+                  geometry={"type": "LineString", "coordinates": [[lon0 + 0.3, lat0 + 0.3], [lon0 + 0.305, lat0 + 0.3],
+                                                                  [lon0 + 0.305, lat0 + 0.303]]}),
+        ])
 
         a_start = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
         a_rows = simulate(DRIVE_A, a_start, rng, pothole_s=POTHOLE_S, hard=HARD_STOP)

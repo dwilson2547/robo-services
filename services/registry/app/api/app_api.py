@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from app.api.sessions import summary_out
 from app.models import Dbc, Device, RecordingSession, SessionFrame, SessionSummary, Track, User, Vehicle, VehicleRoadScale
 from app.schemas.app_api import (
-    AppCandidateOut, AppDiscoverIn, AppDiscoverOut, AppIngestIn, AppIngestOut, AppTrackOut,
+    AppCandidateOut, AppDeviceOut, AppDiscoverIn, AppDiscoverOut, AppIngestIn, AppIngestOut, AppTrackOut,
     DbcChoice, MeOut, RoadScaleIn, RoadScaleOut, VehicleIn, VehicleOut,
 )
 from app.services import osm as osm_service
@@ -73,7 +73,9 @@ def _own(db: Session, user: User, vehicle_id: int) -> Vehicle:
 def update_vehicle(vehicle_id: int, body: VehicleIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     vehicle = _own(db, user, vehicle_id)
     _check_dbc(db, body)
-    for field, value in body.model_dump().items():
+    # a field the caller leaves out keeps its value: the phone app never sends notes, so a save
+    # there must not wipe the ones written on the website
+    for field, value in body.model_dump(exclude_unset=True).items():
         setattr(vehicle, field, value)
     vehicle.updated_at = func.now()
     db.commit()
@@ -426,6 +428,14 @@ def ingest_tracks(body: AppIngestIn, user: User = Depends(current_user), db: Ses
 
 class UploadKeyIn(BaseModel):
     public_key_pem: str
+
+
+@router.get("/devices", response_model=list[AppDeviceOut])
+def my_devices(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """The caller's phones and dongles, most recently seen first, with when each registered an
+    upload key (null: none)."""
+    return (db.query(Device).filter(Device.user_id == user.id)
+            .order_by(Device.last_seen_at.desc().nulls_last(), Device.device_id).all())
 
 
 @router.put("/devices/{device_id}/upload-key", status_code=204)

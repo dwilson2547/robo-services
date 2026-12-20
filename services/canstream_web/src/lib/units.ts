@@ -1,5 +1,5 @@
 // How every number on screen is shown, as the app's Units.kt does it. The pipeline is metric;
-// this is display only. Imperial until Settings (plan step 2) lets the user pick.
+// this is display only. Imperial unless the user picks metric in Settings; kept in this browser.
 
 export type Units = 'imperial' | 'metric'
 
@@ -9,6 +9,10 @@ const KEY = 'canstream.units'
 
 export function getUnits(): Units {
   return localStorage.getItem(KEY) === 'metric' ? 'metric' : 'imperial'
+}
+
+export function saveUnits(u: Units): void {
+  localStorage.setItem(KEY, u)
 }
 
 const f1 = (x: number) => x.toFixed(1)

@@ -82,6 +82,20 @@ Each step ends deployed and checked in a browser with the user's account, before
   list route exists).
 - Failure cases: a refused save keeps the form and shows why; removing a scale entry asks first.
 
+Built 2026-12-20, as above, with what turned up on the way:
+
+- There was no list route for upload keys: the registry gained `GET /api/app/devices` (the caller's
+  phones, newest seen first, with when each registered its key).
+- The phone's car save never sends `notes`, so a save from the phone wiped notes written on the site.
+  The registry's car update now keeps a field a client leaves out (`exclude_unset`).
+- A CAN filter saved on the site reaches the dongle only when the car is next picked in the app; the
+  form says so. A DBC change applies to drives recorded after it.
+- Deleting a car deletes its road-scale entries; its drives stay and go back to ×1 when next re-rated.
+- Track search (OpenStreetMap) is tested only with a recorded answer: the stack never calls it.
+- Tested: unit (CAN filter, road-scale dates, outlines), mocked browser tests (44 new), the real stack
+  (4 new: a car edit then a phone-style save, road-scale entries, the tracks, an upload-key revoke),
+  registry tests (2 new).
+
 ### 3. Sharing and privacy zones
 
 Registry:

@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react'
 
 import { type Moment, momentColor, momentDetail, momentTitle } from '../lib/moments'
 import * as C from '../lib/palette'
+import { addOsmTiles } from '../lib/tiles'
 import { type ColorBy, type Point, runs } from '../lib/track'
 import type { Units } from '../lib/units'
 
@@ -49,10 +50,7 @@ export function RouteMap(props: {
 
   useEffect(() => {
     const m = L.map(el.current!, { zoomSnap: 0.5 })
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-    }).addTo(m)
+    addOsmTiles(m)
     route.current = L.layerGroup().addTo(m)
     marks.current = L.layerGroup().addTo(m)
     m.on('click', (e: L.LeafletMouseEvent) => {

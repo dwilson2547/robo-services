@@ -73,6 +73,18 @@ class VehicleOut(VehicleIn):
     model_config = {"from_attributes": True}
 
 
+class AppDeviceOut(BaseModel):
+    """One of the caller's devices, as the website's Settings lists them."""
+
+    device_id: str
+    display_name: str
+    last_seen_at: datetime | None
+    # when its upload key was registered; null: it has none
+    upload_key_at: datetime | None
+
+    model_config = {"from_attributes": True}
+
+
 class AppTrackOut(BaseModel):
     """A track as the phone lists it."""
 

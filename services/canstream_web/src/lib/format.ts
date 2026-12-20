@@ -8,6 +8,18 @@ export function driveTitle(startedAt: string | null, id: string): string {
   })
 }
 
+const DAY: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' }
+
+/** "Nov 24, 2026" in the viewer's time zone. */
+export function dateText(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, DAY)
+}
+
+/** "Nov 24, 2026, 6:20 PM" in the viewer's time zone. */
+export function dateTimeText(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, { ...DAY, hour: 'numeric', minute: '2-digit' })
+}
+
 /** The data-state pill of a drive: its words and tone. */
 export function stateLabel(state: SessionState, pct: number | null): { text: string; tone: 'good' | 'warn' | 'live' } {
   switch (state) {

@@ -12,6 +12,8 @@ export default defineConfig({
     baseURL: 'http://localhost:4173',
     ...devices['Desktop Chrome'],
     viewport: { width: 1440, height: 1000 },
+    // dates on the page are the viewer's; one zone keeps them the same on every machine
+    timezoneId: 'UTC',
     trace: 'retain-on-failure',
   },
   webServer: {

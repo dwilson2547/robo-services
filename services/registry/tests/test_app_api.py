@@ -90,6 +90,56 @@ def test_vehicles_belong_to_their_owner():
     assert client.get("/api/app/vehicles", headers=bearer("sub-a")).json() == []
 
 
+def test_a_save_that_leaves_a_field_out_keeps_it():
+    """The phone app's save sends every field but notes; notes written on the website stay."""
+    site = {"name": "Impala", "year": 2014, "make": "Chevrolet", "model": "Impala", "can_filter": [0xC9],
+            "dbc_id": None, "notes": "dongle under the dash"}
+    vid = client.post("/api/app/vehicles", json=site, headers=bearer()).json()["id"]
+    phone = {k: v for k, v in site.items() if k != "notes"} | {"name": "Impala LTZ", "can_filter": []}
+    got = client.put(f"/api/app/vehicles/{vid}", json=phone, headers=bearer()).json()
+    assert (got["name"], got["can_filter"], got["notes"]) == ("Impala LTZ", [], "dongle under the dash")
+    # sent as null, it is cleared
+    assert client.put(f"/api/app/vehicles/{vid}", json={**site, "notes": None}, headers=bearer()).json()["notes"] is None
+    # a refused save changes nothing
+    assert client.put(f"/api/app/vehicles/{vid}", json={**site, "year": 1800}, headers=bearer()).status_code == 422
+    assert client.get("/api/app/vehicles", headers=bearer()).json()[0]["year"] == 2014
+
+
+def test_devices_lists_the_callers_phones_with_their_upload_keys(setup):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    pem = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+    setup.update(email="a@example.com")
+    a = client.get("/api/app/me", headers=bearer("sub-a")).json()["id"]
+    setup.update(email="b@example.com")
+    b = client.get("/api/app/me", headers=bearer("sub-b")).json()["id"]
+    assert client.get("/api/app/devices", headers=bearer("sub-a")).json() == []
+    with engine.begin() as c:
+        c.execute(text("INSERT INTO devices (device_id, display_name, user_id, source, last_seen_at) VALUES "
+                       "('old-phone', 'Old phone', :a, 'app', now() - interval '9 days'), "
+                       "('never-seen', 'never-seen', :a, 'app', NULL), "
+                       "('b-phone', 'B phone', :b, 'app', now())"), {"a": a, "b": b})
+    setup.update(email="a@example.com")
+    assert client.put("/api/app/devices/new-phone/upload-key", json={"public_key_pem": pem},
+                      headers=bearer("sub-a")).status_code == 204
+    with engine.begin() as c:
+        c.execute(text("UPDATE devices SET last_seen_at = now() WHERE device_id = 'new-phone'"))
+
+    got = client.get("/api/app/devices", headers=bearer("sub-a")).json()
+    # most recently seen first, never seen last; only the caller's
+    assert [d["device_id"] for d in got] == ["new-phone", "old-phone", "never-seen"]
+    assert got[0]["upload_key_at"] is not None and got[1]["upload_key_at"] is None
+    assert set(got[0]) == {"device_id", "display_name", "last_seen_at", "upload_key_at"}  # never the key itself
+
+    assert client.delete("/api/app/devices/new-phone/upload-key", headers=bearer("sub-a")).status_code == 204
+    assert client.get("/api/app/devices", headers=bearer("sub-a")).json()[0]["upload_key_at"] is None
+    # another user's phone is neither listed nor revocable
+    assert client.delete("/api/app/devices/b-phone/upload-key", headers=bearer("sub-a")).status_code == 204
+    with engine.begin() as c:
+        assert c.execute(text("SELECT user_id FROM devices WHERE device_id = 'b-phone'")).scalar() == b
+
+
 def test_vehicle_filter_is_validated():
     too_many = {"name": "x", "can_filter": list(range(65))}
     assert client.post("/api/app/vehicles", json=too_many, headers=bearer()).status_code == 422

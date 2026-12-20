@@ -5,6 +5,8 @@ export function ConfirmDialog(props: {
   title: string
   children: ReactNode
   confirmLabel: string
+  /** shown on the confirm button while it runs; "Deleting…" by default */
+  busyLabel?: string
   busy: boolean
   error: string | null
   onConfirm: () => void
@@ -29,7 +31,7 @@ export function ConfirmDialog(props: {
         <div className="actions">
           <button className="btn" ref={cancelRef} onClick={onCancel} disabled={busy}>Cancel</button>
           <button className="btn danger solid" onClick={props.onConfirm} disabled={busy}>
-            {busy ? 'Deleting…' : props.confirmLabel}
+            {busy ? props.busyLabel ?? 'Deleting…' : props.confirmLabel}
           </button>
         </div>
       </div>
