@@ -4,10 +4,10 @@ Status: **step 1 in progress** (2026-12-19). 1a and 1b are done: vehicle-state `
 deployed and all 51 drives are back-filled. 1c's `road.py` is written and calibrated with starting
 values. The anchor check passed on 2026-12-20 and the bands stay as they are. 1d and 1e are live
 since 2026-12-20 (registry and drive-summary `20261220-road-v1`, migration 0013; all 51 summaries
-on metrics 9), with a per-car road scale the user asked for. No scales are set yet (the EcoSport's
-2.4 waits for the user's OK to write it). 1f is written as CANStream 0.9.0, canstream PR #13
-(2026-12-20), with a road scale dialog and the map gesture fix the user raised; it waits for CI, the
-merge, then the phone check. Steps 2 and 3 are an
+on metrics 9), with a per-car road scale the user asked for. The EcoSport's scale is set (2.4, the
+user's OK, 2026-12-20). 1f is released as CANStream 0.9.0 (canstream PR #13, 2026-12-20), with a road
+scale dialog and the map gesture fix the user raised, and passed the phone check the same day. Step 1
+now waits only on check 4 (hits against places the user knows). Steps 2 and 3 are an
 outline only: ask before starting them. Pattern followed: the G-force route view (CANStream 0.7.0,
 `services/drive_summary/app/gforce.py`) and the corner plan (`2026-12-12-corner-and-lap-metrics.md`).
 
@@ -157,8 +157,9 @@ vehicle_state image is built, run it report-only over every drive, then with `--
   or changed one at a time (`POST /api/app/vehicles/{id}/road-scales`, keyed by the time) and
   deleted by id, so adding one can't drop the others (code review, 2026-12-20). 1f gives the app a
   screen for it. drive-summary
-  recomputes the summaries a change affects; the route reads the scale when it is fetched. 📋 No
-  values set yet. A car's value comes from roads it shares with the baseline: step 2's cells, or
+  recomputes the summaries a change affects; the route reads the scale when it is fetched. ✅ Set
+  2026-12-20 for the EcoSport only: 2.4 from 2026-11-24 00:00 UTC (the app shows the same instant
+  in local time); all 7 of its summaries had recomputed on it within 90 s. A car's value comes from roads it shares with the baseline: step 2's cells, or
   a drive over the same roads. ✅ First estimate (2026-12-20, 100 m cells, each car's median of
   its drives' cell means): the EcoSport (vehicle 5, 7 drives) shares 540 cells (about 54 km) with the Impala. They rank
   those cells alike (Spearman 0.71), and the Impala reads 2.42 times the EcoSport (interquartile
@@ -194,7 +195,7 @@ ones.
 - The tapped-moment panel shows e.g. "Road 4 of 5 · Rough · 43 mph".
 - The summary details show rated distance per level and the hit count.
 - Cached routes are fetched again once to pick up the new columns, as in 0.7.0.
-- 📋 Written 2026-12-20 as canstream PR #13. Changes from the list above: hit markers show only
+- ✅ Released 2026-12-20 as CANStream 0.9.0 (canstream PR #13). Changes from the list above: hit markers show only
   while the Road chip is selected (they are road information, and about 14 a drive would crowd the
   corner markers); the legend has a grey "not rated" entry; the summary details give each level's
   share of the rated distance; a road scale dialog (Settings › Vehicles › Edit › Road scale) adds,
@@ -224,7 +225,12 @@ ones.
 4. Hits checked against places the user knows (a pothole, a rail crossing). Not done yet: no
    hits were marked on the map (2026-12-20).
 5. On the phone, on a real drive: chip, colours, markers, tap readout and summary. Add a CHANGELOG
-   note, as for 0.7.0 and 0.8.0.
+   note, as for 0.7.0 and 0.8.0. ✅ 2026-12-20 on the released 0.9.0, a December Impala drive and a
+   November EcoSport drive: colours and legend, hits (tap readout, larger when selected, hidden by
+   another chip), the tapped moment's road line, the summary's road lines and the EcoSport's ×2.4
+   line, and the road scale dialog read-only (its entry, the empty state, inline validation). The
+   user confirmed the map gestures. Dialog writes were not run on the phone: each recomputes real
+   summaries. CHANGELOG note: canstream PR #14.
 
 ## Order of work and checkpoints
 
@@ -235,7 +241,7 @@ ones.
    and the anchor check.
 4. drive_summary metrics 9 and the registry column: images, deploy and Argo refresh. Summaries
    recompute on their own.
-5. CANStream 0.9.0: PR, CI release, install, phone check.
+5. CANStream 0.9.0: PR, CI release, install, phone check. Done 2026-12-20.
 
 ## Later steps (outline only; ask first)
 
