@@ -150,6 +150,27 @@ describe('keeping the sign-in alive', () => {
     expect(stored().refreshToken).toBe('r1')
   })
 
+  it('shares one refresh even when the server issues the same access token again', async () => {
+    signedInWith('a0', 'r0', 0)
+    let n = 0
+    handler = (_u, init) => {
+      const rt = new URLSearchParams(init!.body as URLSearchParams).get('refresh_token')
+      // same claims within one second: the same signed token, a new refresh token
+      return rt === 'r0' && n++ === 0
+        ? json(200, { access_token: 'a0', refresh_token: 'r1', expires_in: 300 })
+        : json(400, { error: 'invalid_grant' })
+    }
+    expect(await Promise.all([accessToken(), accessToken(), accessToken()])).toEqual(['a0', 'a0', 'a0'])
+    expect(calls).toHaveLength(1)
+  })
+
+  it('refreshes a token the API refused even though the browser thinks it is current', async () => {
+    signedInWith('a0', 'r0', 120_000)
+    handler = () => tokens(1)
+    expect(await accessToken(true)).toBe('a1')
+    expect(calls).toHaveLength(1)
+  })
+
   it('signs out when the refresh token is refused (revoked or expired)', async () => {
     signedInWith('a0', 'r0', 0)
     handler = () => json(400, { error: 'invalid_grant' })

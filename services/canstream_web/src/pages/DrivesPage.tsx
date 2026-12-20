@@ -157,7 +157,7 @@ function DriveRow({ d, units, onOpen }: { d: AppSession; units: U.Units; onOpen:
       </td>
       <td>
         <span className={`pill ${pill.tone}`}>{pill.text}</span>
-        {!s && d.state !== 'open' && <span className="muted"> · no summary yet</span>}
+        {!s && d.state !== 'open' && (d.completeness_pct ?? 100) > 0 && <span className="muted"> · no summary yet</span>}
       </td>
     </tr>
   )

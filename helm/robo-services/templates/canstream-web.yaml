@@ -1,0 +1,115 @@
+{{- if .Values.canstreamWeb.enabled }}
+# The CANStream website (services/canstream_web): static files behind the phone app's sign-in.
+# Its ingress sends /api/app to the registry too, so the site and the API share an origin and
+# the browser needs no CORS for the API.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Values.canstreamWeb.name }}
+  namespace: {{ include "robo-services.namespace" . }}
+  labels:
+    app.kubernetes.io/name: canstream-web
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: canstream-web
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: canstream-web
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: site
+          image: {{ .Values.canstreamWeb.image.repository }}:{{ .Values.canstreamWeb.image.tag }}
+          imagePullPolicy: {{ .Values.canstreamWeb.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /config.json
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /config.json
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 30
+          {{- with .Values.canstreamWeb.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.canstreamWeb.name }}
+  namespace: {{ include "robo-services.namespace" . }}
+  labels:
+    app.kubernetes.io/name: canstream-web
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: canstream-web
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+{{- if .Values.registry.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Values.canstreamWeb.name }}
+  namespace: {{ include "robo-services.namespace" . }}
+  labels:
+    app.kubernetes.io/name: canstream-web
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    dns.danwils.com/public: "true"
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    external-dns.kubernetes.io/target: danwils.com
+    traefik.ingress.kubernetes.io/router.entrypoints: pubsecure
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: {{ .Values.canstreamWeb.host }}
+      http:
+        paths:
+          # the phone app's API, as on robo.danwils.com: every route checks the user's sign-in
+          - path: /api/app
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ .Values.registry.name }}
+                port:
+                  name: http
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ .Values.canstreamWeb.name }}
+                port:
+                  name: http
+  tls:
+    - hosts:
+        - {{ .Values.canstreamWeb.host }}
+      secretName: {{ .Values.canstreamWeb.tlsSecret }}
+{{- end }}
+{{- end }}

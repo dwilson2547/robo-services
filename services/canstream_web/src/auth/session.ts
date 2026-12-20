@@ -154,18 +154,19 @@ export async function accessToken(force = false): Promise<string> {
   const t = read()
   if (!t) throw new SignedOut()
   if (!force && t.expiresAt - Date.now() > EARLY_MS) return t.accessToken
-  return refresh(t.accessToken)
+  return refresh(force ? t.accessToken : null)
 }
 
-async function refresh(seenAccessToken: string): Promise<string> {
+/** `refused`: the access token the API turned down, which a refresh must replace. */
+async function refresh(refused: string | null): Promise<string> {
   // One refresh at a time, across tabs too: the provider replaces the refresh token on every use,
   // so two tabs spending the same one at once would sign each other out.
   const run = async (): Promise<string> => {
     const now = read()
     if (!now) throw new SignedOut()
-    if (now.accessToken !== seenAccessToken && now.expiresAt - Date.now() > EARLY_MS) {
-      return now.accessToken // another tab, or another call here, refreshed while this one waited
-    }
+    // Fresh again after the wait: another tab, or another call here, refreshed meanwhile. Judged by
+    // the expiry, not by the token changing: a provider can issue the same token twice in a second.
+    if (now.expiresAt - Date.now() > EARLY_MS && now.accessToken !== refused) return now.accessToken
     if (!now.refreshToken) {
       write(null)
       throw new SignedOut()

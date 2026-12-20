@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import { useViewer } from '../App'
@@ -17,6 +17,9 @@ import { type DriveSummary, RATED_FROM_KPH, lines, parseSummary, roadShares, roa
 import { COLOR_BY, type ColorBy, type Point, ROAD_BANDS, gText, has, legend, parseTrack, pointAt, roadText as pointRoadText } from '../lib/track'
 import * as U from '../lib/units'
 
+const NO_POINTS: Point[] = []
+const NO_MOMENTS: Moment[] = []
+
 /** One drive: the map and timeline with a shared cursor, its moments, and the summary beside them. */
 export function DrivePage() {
   const id = useParams().id!
@@ -25,17 +28,31 @@ export function DrivePage() {
   const summary = useResource(() => getSummary(id).then(parseSummary), [id])
   const track = useResource(() => getTrack(id).then(parseTrack), [id])
   const [cursorS, setCursorS] = useState<number | null>(null)
+  const mapRef = useRef<HTMLDivElement>(null)
+
+  const points = track.status === 'ready' ? track.data : NO_POINTS
+  const sum = summary.status === 'ready' ? summary.data : null
+  // stable between cursor moves, so the map keeps its markers instead of redrawing them
+  const ms = useMemo(() => (sum ? momentsOf(sum) : NO_MOMENTS), [sum])
+  const cursor = cursorS === null ? null : pointAt(points, cursorS)
+
+  /** A moment picked from the list: put the cursor on it and bring the map into view to show where. */
+  const showMoment = useCallback((s: number) => {
+    setCursorS(s)
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    mapRef.current?.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' })
+  }, [])
 
   const title = session.status === 'ready' ? driveTitle(session.data.started_at, id) : 'Drive'
   useEffect(() => {
     document.title = `${title} · CANStream`
   }, [title])
 
-  const reloadAll = useCallback(() => {
+  const reloadAll = () => {
     session.reload()
     summary.reload()
     track.reload()
-  }, [session, summary, track])
+  }
 
   if (session.status === 'loading') return <Loading what="the drive" />
   if (session.status === 'error') {
@@ -50,11 +67,8 @@ export function DrivePage() {
   }
 
   const s = session.data
-  const points = track.status === 'ready' ? track.data : []
-  const sum = summary.status === 'ready' ? summary.data : null
-  const ms = sum ? momentsOf(sum) : []
-  const cursor = cursorS === null ? null : pointAt(points, cursorS)
   const pill = stateLabel(s.state, s.completeness_pct)
+  const nothingArrived = s.state !== 'open' && s.completeness_pct !== null && s.completeness_pct <= 0
 
   return (
     <>
@@ -70,8 +84,10 @@ export function DrivePage() {
       <StateBanner s={s} onRefresh={reloadAll} />
       <div className="drive-grid">
         <div className="stack">
-          <MapCard track={track} points={points} moments={ms} cursor={cursor} units={units} state={s.state}
-            onPick={setCursorS} />
+          <div ref={mapRef}>
+            <MapCard track={track} points={points} moments={ms} cursor={cursor} units={units} state={s.state}
+              onPick={setCursorS} />
+          </div>
           {points.length >= 2 && (
             <div className="card">
               <h2>Timeline</h2>
@@ -79,11 +95,11 @@ export function DrivePage() {
                 readout={readout(cursor, units)} onCursor={setCursorS} />
             </div>
           )}
-          <MomentsCard summary={summary} moments={ms} cursorS={cursor?.s ?? null} units={units} state={s.state}
-            onPick={setCursorS} />
+          <MomentsCard summary={summary} moments={ms} cursorS={cursor?.s ?? null} units={units} onPick={showMoment} />
         </div>
         <div className="stack">
-          <SummaryRail summary={summary} state={s.state} units={units} points={points} cursor={cursor} />
+          <SummaryRail summary={summary} state={s.state} nothingArrived={nothingArrived} units={units} />
+          <GForceCard points={points} cursor={cursor} sum={sum} />
           <DetailsCard s={s} sum={sum} units={units} />
         </div>
       </div>
@@ -107,11 +123,14 @@ function StateBanner({ s, onRefresh }: { s: AppSession; onRefresh: () => void })
     )
   }
   if (s.state === 'incomplete') {
+    const pct = s.completeness_pct
     return (
       <div className="banner" role="status">
         <p>
-          {s.completeness_pct === null ? 'Some' : `${Math.round(100 - s.completeness_pct)}%`} of this drive's frames haven't
-          reached the server. The phone sends the rest when it can; the numbers here cover what arrived.
+          {pct !== null && pct <= 0
+            ? "None of this drive's data has reached the server yet. The phone sends it when it can."
+            : `${pct === null ? 'Some' : `${Math.round(100 - pct)}%`} of this drive's frames haven't reached the server.
+              The phone sends the rest when it can; the numbers here cover what arrived.`}
         </p>
         <button className="btn small" onClick={onRefresh}>Refresh</button>
       </div>
@@ -164,7 +183,7 @@ function MapCard(props: {
         </div>
         <div className="legend" data-testid="legend">
           {legend(colorBy, units, points).map((b) => (
-            <span key={b.label} style={{ '--c': b.color } as React.CSSProperties}>{b.label}</span>
+            <span key={b.label} style={{ '--c': b.color } as CSSProperties}>{b.label}</span>
           ))}
         </div>
       </div>
@@ -189,7 +208,6 @@ function MomentsCard(props: {
   moments: Moment[]
   cursorS: number | null
   units: U.Units
-  state: AppSession['state']
   onPick: (s: number) => void
 }) {
   const [kind, setKind] = useState<MomentKind | 'all'>('all')
@@ -208,7 +226,9 @@ function MomentsCard(props: {
         )}
       </div>
       {props.summary.status === 'loading' && <Loading what="moments" />}
-      {props.summary.status === 'error' && <SummaryMissing error={props.summary.error} state={props.state} onRetry={props.summary.reload} />}
+      {props.summary.status === 'error' && (props.summary.error.status === 404
+        ? <div className="muted">The drive's moments come with its summary.</div>
+        : <ErrorState title="Can't load the moments" message={props.summary.error.message} onRetry={props.summary.reload} />)}
       {props.summary.status === 'ready' && props.moments.length === 0 && (
         <Empty title="Nothing stood out">No road hits, corners or hard stops on this drive.</Empty>
       )}
@@ -222,7 +242,7 @@ function MomentsCard(props: {
               <tr key={i} aria-selected={m.s !== null && props.cursorS !== null && Math.abs(m.s - props.cursorS) < 1}
                 onClick={() => m.s !== null && props.onPick(m.s)}>
                 <td className="num muted" style={{ width: 70 }}>{m.s === null ? '–' : U.duration(m.s)}</td>
-                <td><span className={`dot${m.kind === 'hit' ? ' hit' : ''}`} style={{ '--c': momentColor(m) } as React.CSSProperties} />
+                <td><span className={`dot${m.kind === 'hit' ? ' hit' : ''}`} style={{ '--c': momentColor(m) } as CSSProperties} />
                   {momentTitle(m)}</td>
                 <td className="num">{momentDetail(m, props.units)}</td>
               </tr>
@@ -234,14 +254,19 @@ function MomentsCard(props: {
   )
 }
 
-function SummaryMissing({ error, state, onRetry }: { error: ApiError; state: AppSession['state']; onRetry: () => void }) {
-  if (error.status !== 404) return <ErrorState title="Can't load the summary" message={error.message} onRetry={onRetry} />
+function SummaryMissing(props: { error: ApiError; state: AppSession['state']; nothingArrived: boolean; onRetry: () => void }) {
+  if (props.error.status !== 404) {
+    return <ErrorState title="Can't load the summary" message={props.error.message} onRetry={props.onRetry} />
+  }
+  // drive-summary works a drive out once it has ended (or gone quiet) and its last frame is a
+  // couple of minutes old; a drive with no rows at all it never summarises
+  const why = props.state === 'open' ? "It's worked out once the drive ends."
+    : props.nothingArrived ? 'There is nothing to summarise until some of its data reaches the server.'
+      : 'It usually follows a couple of minutes after the drive ends, once its frames have arrived.'
   return (
-    <Empty title="Summary not ready yet">
-      <div>{state === 'open'
-        ? "It's worked out once the drive ends."
-        : 'It usually follows a couple of minutes after the drive ends, once its frames have arrived.'}</div>
-      <button className="btn" onClick={onRetry}>Check again</button>
+    <Empty title={props.nothingArrived ? 'No summary' : 'Summary not ready yet'}>
+      <div>{why}</div>
+      <button className="btn" onClick={props.onRetry}>Check again</button>
     </Empty>
   )
 }
@@ -249,23 +274,19 @@ function SummaryMissing({ error, state, onRetry }: { error: ApiError; state: App
 function SummaryRail(props: {
   summary: Resource<DriveSummary>
   state: AppSession['state']
+  nothingArrived: boolean
   units: U.Units
-  points: Point[]
-  cursor: Point | null
 }) {
   const { summary, units } = props
   if (summary.status === 'loading') return <div className="card"><Loading what="the summary" /></div>
   if (summary.status === 'error') {
-    return <div className="card"><SummaryMissing error={summary.error} state={props.state} onRetry={summary.reload} /></div>
+    return (
+      <div className="card">
+        <SummaryMissing error={summary.error} state={props.state} nothingArrived={props.nothingArrived} onRetry={summary.reload} />
+      </div>
+    )
   }
   const d = summary.data
-  const peaks = [
-    d.peakBrakingG === null ? null : ['Braking', U.g(d.peakBrakingG)],
-    d.peakAccelerationG === null ? null : ['Accelerating', U.g(d.peakAccelerationG)],
-    ...(d.peakRightG !== null && d.peakLeftG !== null
-      ? [['Cornering right', U.g(d.peakRightG)], ['Cornering left', U.g(d.peakLeftG)]]
-      : [d.peakLateralG === null ? null : ['Cornering', U.g(d.peakLateralG)]]),
-  ].filter((x): x is string[] => x !== null)
   return (
     <>
       <div className="card" data-testid="summary-card">
@@ -286,7 +307,7 @@ function SummaryRail(props: {
             <dl className="lines" style={{ marginTop: 12 }}>
               {ROAD_BANDS.map((b, i) => (
                 <div key={b.label} style={{ display: 'contents' }}>
-                  <dt><span className="dot" style={{ '--c': b.color } as React.CSSProperties} />{b.label}</dt>
+                  <dt><span className="dot" style={{ '--c': b.color } as CSSProperties} />{b.label}</dt>
                   <dd className="num">{Math.round(roadShares(d.road!.kmByLevel, d.road!.ratedKm)[i])}%</dd>
                 </div>
               ))}
@@ -299,18 +320,31 @@ function SummaryRail(props: {
           </>
         )}
       </div>
-      <div className="card" data-testid="gforce-card">
-        <h2>G-force</h2>
-        {props.points.some((p) => p.latG !== null && p.lonG !== null)
-          ? <GgPlot points={props.points} cursor={props.cursor} />
-          : <div className="muted">No g readings to plot for this drive.</div>}
-        {peaks.length > 0 && (
-          <dl className="lines" style={{ marginTop: 8 }}>
-            {peaks.map(([k, v]) => <div key={k} style={{ display: 'contents' }}><dt>{k}</dt><dd className="num">{v}</dd></div>)}
-          </dl>
-        )}
-      </div>
     </>
+  )
+}
+
+/** The g-g plot from the route's seconds (there before the summary is), with the summary's peaks. */
+function GForceCard({ points, cursor, sum }: { points: Point[]; cursor: Point | null; sum: DriveSummary | null }) {
+  const plotted = points.some((p) => p.latG !== null && p.lonG !== null)
+  const peaks: [string, string][] = !sum ? [] : [
+    sum.peakBrakingG === null ? null : ['Braking', U.g(sum.peakBrakingG)],
+    sum.peakAccelerationG === null ? null : ['Accelerating', U.g(sum.peakAccelerationG)],
+    ...(sum.peakRightG !== null && sum.peakLeftG !== null
+      ? [['Cornering right', U.g(sum.peakRightG)], ['Cornering left', U.g(sum.peakLeftG)]]
+      : [sum.peakLateralG === null ? null : ['Cornering', U.g(sum.peakLateralG)]]),
+  ].filter((x): x is [string, string] => x !== null)
+  if (!plotted && peaks.length === 0) return null
+  return (
+    <div className="card" data-testid="gforce-card">
+      <h2>G-force</h2>
+      {plotted ? <GgPlot points={points} cursor={cursor} /> : <div className="muted">No g readings to plot for this drive.</div>}
+      {peaks.length > 0 && (
+        <dl className="lines" style={{ marginTop: 8 }}>
+          {peaks.map(([k, v]) => <div key={k} style={{ display: 'contents' }}><dt>{k}</dt><dd className="num">{v}</dd></div>)}
+        </dl>
+      )}
+    </div>
   )
 }
 

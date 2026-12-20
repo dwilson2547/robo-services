@@ -19,7 +19,9 @@ export function GgPlot({ points, cursor }: { points: Point[]; cursor: Point | nu
       {rings.map((g) => (
         <g key={g}>
           <circle cx={c} cy={c} r={(g / reach) * r} fill="none" stroke="#30363D" />
-          <text x={c + 3} y={py(g) - 3} fill="#8B949E" fontSize={10}>{g.toFixed(2)}</text>
+          {/* on the upper-right diagonal, clear of the axis labels */}
+          <text x={c + ((g / reach) * r) / Math.SQRT2 + 3} y={c - ((g / reach) * r) / Math.SQRT2 - 3} fill="#8B949E"
+            fontSize={10}>{g.toFixed(2)}</text>
         </g>
       ))}
       <line x1={PAD} x2={SIZE - PAD} y1={c} y2={c} stroke="#30363D" />

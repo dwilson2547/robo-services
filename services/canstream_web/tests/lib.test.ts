@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { momentColor, moments } from '../src/lib/moments'
+import { stateLabel } from '../src/lib/format'
+import { momentColor, momentDetail, moments } from '../src/lib/moments'
 import { type SummaryResponse, lines, parseSummary, roadShares, roadText, tiles } from '../src/lib/summary'
 import { type Point, band, gScale, has, legend, parseTrack, pointAt, runs } from '../src/lib/track'
 import * as U from '../src/lib/units'
@@ -165,6 +166,12 @@ describe('moments', () => {
     expect(momentColor(m[1])).toBe('#F0883E') // right
   })
 
+  it('words a stop as from and to', () => {
+    const d = parseSummary(summary({ started_at: '2026-12-01T18:00:00Z', braking_events: [
+      { start: '2026-12-01T18:01:55Z', peak_lon_g: -0.55, duration_s: 3, entry_speed_kph: 60, exit_speed_kph: 0 }] }))
+    expect(momentDetail(moments(d)[0], 'metric')).toBe('0.55 g · from 60.0 km/h · to 0.0 km/h')
+  })
+
   function full(): SummaryResponse {
     return summary({
       started_at: '2026-12-01T18:00:00Z',
@@ -174,4 +181,12 @@ describe('moments', () => {
       road: { axis: 'z', scale: 1, rated_km: 1, km_by_level: {}, hits: [{ s: 40, peak_g: 1.2 }] },
     })
   }
+})
+
+describe('drive state', () => {
+  it('says nothing arrived rather than 0%', () => {
+    expect(stateLabel('incomplete', 0).text).toBe('Nothing arrived')
+    expect(stateLabel('incomplete', 97.4).text).toBe('97% arrived')
+    expect(stateLabel('open', null)).toEqual({ text: 'Recording', tone: 'live' })
+  })
 })

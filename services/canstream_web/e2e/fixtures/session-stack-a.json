@@ -1,0 +1,28 @@
+{
+ "source_session": "stack-a",
+ "device_id": "stack-phone",
+ "mode": "trip",
+ "started_at": "2026-12-01T18:00:00Z",
+ "ended_at": "2026-12-01T18:04:58Z",
+ "state": "complete",
+ "completeness_pct": 100,
+ "vehicle_id": 1,
+ "vehicle_name": "Test car",
+ "summary": {
+  "distance_km": 3.848,
+  "duration_s": 298,
+  "moving_s": 274,
+  "avg_moving_kph": 50.6,
+  "max_kph": 60,
+  "road": {
+   "rated_km": 3.708,
+   "km_by_level": {
+    "1": 0.633,
+    "2": 0.738,
+    "3": 1.17,
+    "4": 0.583,
+    "5": 0.583
+   }
+  }
+ }
+}

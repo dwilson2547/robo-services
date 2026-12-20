@@ -1,0 +1,12 @@
+{
+ "source_session": "stack-empty",
+ "device_id": "stack-phone",
+ "mode": "trip",
+ "started_at": "2026-11-28T09:30:00Z",
+ "ended_at": "2026-11-28T09:50:00Z",
+ "state": "incomplete",
+ "completeness_pct": 0,
+ "vehicle_id": 1,
+ "vehicle_name": "Test car",
+ "summary": null
+}

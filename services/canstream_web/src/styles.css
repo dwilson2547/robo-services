@@ -75,7 +75,7 @@ h2 { font-size: 15px; margin: 0 0 12px; font-weight: 600; }
 .pill.good { color: var(--good); border-color: rgba(63, 185, 80, 0.5); }
 .pill.warn { color: var(--warn); border-color: rgba(210, 153, 34, 0.5); }
 .pill.bad { color: var(--bad); border-color: rgba(255, 123, 114, 0.5); }
-.pill.live { color: var(--good); border-color: var(--good); }
+.pill.live { color: var(--good); border-color: var(--good); background: rgba(63, 185, 80, 0.15); }
 
 /* drives list */
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
