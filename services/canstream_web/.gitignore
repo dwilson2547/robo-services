@@ -3,3 +3,5 @@ dist/
 test-results/
 playwright-report/
 *.tsbuildinfo
+# the repo root ignores lib/ (Python packaging); this one is source
+!src/lib/

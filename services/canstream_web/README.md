@@ -1,0 +1,65 @@
+# CANStream website
+
+The CANStream app's drives in a browser, at canstream.danwils.com. Everything is behind a
+sign-in. Plan and later steps (live view, sharing, tracks): `docs/plans/2026-12-20-canstream-web.md`.
+
+- React 18 + TypeScript + Vite, react-router, plain Leaflet with OpenStreetMap tiles.
+- No backend of its own. The registry's app API (`/api/app/*`, the one the phone uses) serves
+  the data. The chart's ingress routes `/api/app` on the site's host to the registry, so the
+  site and the API share an origin.
+- Sign-in uses authentik's `phone-gateway` provider: a public client with PKCE and rotating
+  refresh. Discovery sends no CORS headers, so the image is given the endpoints and writes them
+  to `/config.json` when it starts (`CANSTREAM_*` variables, `nginx/`).
+- Refresh runs once at a time across tabs (Web Locks), because the provider replaces the
+  refresh token on every use.
+
+## Develop
+
+```bash
+npm ci
+npm run dev        # http://localhost:5173, API proxied to localhost:8088 (vite.config.ts)
+```
+
+`npm run dev` needs an API and a sign-in server. The test stack below provides both, and
+`public/config.json` points at its sign-in server.
+
+## Tests
+
+| Command | What it runs |
+|---|---|
+| `npm test` | Unit tests (vitest): formatting, moments, colour scales, sign-in and refresh |
+| `npm run test:e2e` | Browser tests on the built site. The API answers come from `e2e/fixtures/`, recorded from the real stack. These tests cover states the stack can't easily reach: servers down, refusals, long lists, a sign-in that won't hold |
+| `npm run test:stack` | Browser tests against the real stack: sign-in, refresh, the registry refusing an expired access, revocation, the loop guard, sign-out, two users kept apart, a real delete |
+
+The real stack is `stack/` (docker compose, project `canstream-web-stack`). It contains:
+
+- db: TimescaleDB on Postgres 16;
+- registry and drive-summary, built from this repo;
+- a fake sign-in server, `stack/fake-oidc`. It signs in without a login screen, gives 40 s
+  access, and takes test controls under `/control/*`;
+- the site image;
+- a front proxy on http://localhost:8088.
+
+```bash
+stack/stack.sh up     # build, start from empty, seed synthetic drives (stack/seed/seed.py)
+npm run test:stack    # changes the stack: run `up` again before a second run
+stack/stack.sh down   # remove it, volumes included
+```
+
+Re-record the mocked tests' fixtures after an API change, from a freshly seeded stack:
+`node stack/record-fixtures.mjs`.
+
+## Release
+
+Build images from a clean clone of the pushed commit, not from the working tree:
+
+```bash
+d=$(mktemp -d) && git clone -q https://github.com/dwilson2547/robo-services "$d" && cd "$d" && git checkout <commit>
+tag=$(date +%Y%m%d)-web-v1
+docker build -t dwilson2547/robo-services-canstream-web:$tag services/canstream_web \
+  && docker push dwilson2547/robo-services-canstream-web:$tag
+```
+
+Then set `canstreamWeb.image.tag` in `helm/robo-services/values.yaml` and push. Argo deploys
+the `robo-services` app; refresh it and watch the rollout. The site needs the registry
+version that has `GET /sessions/{id}` and the `vehicle_id` filter (`registry.image.tag`).
