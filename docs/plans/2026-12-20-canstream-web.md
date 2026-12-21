@@ -1,8 +1,8 @@
 # CANStream website
 
-Status 2026-12-20: steps 1 and 2 deployed at `canstream.danwils.com` (site image `20261220-web-v4`,
-registry `20261220-web-v2`). The user checked step 1 with their own account; step 2 waits for their check
-with it, then their go on step 3. The mockup (a design canvas the user reviewed on 2026-12-20, private to them) was approved as
+Status 2026-12-21: steps 1 to 4 deployed at `canstream.danwils.com` (site and registry `20261221-live-v1`).
+The user checked step 1 with their own account. Step 4 still has to be watched on a real drive in prod; step 5
+waits for the user's go. The mockup (a design canvas the user reviewed on 2026-12-20, private to them) was approved as
 drawn, with the decisions below.
 
 ## What it is
@@ -162,11 +162,18 @@ Built 2026-12-21, as above, with these choices:
   ran out: the page connects again with a fresh one). One that stops without a reason is a lost connection.
 - `GET /api/app/sessions` takes `recording=true` and says when a drive was last heard and, to its owner, who is
   watching. The site asks every 20 s while its tab is in view.
-- A car inside a private place, or without a GPS fix, is off the map for other people. The owner sees where it
-  last had a fix.
+- A car inside a private place, or without a GPS fix for 5 s, is off the map for other people when the owner has
+  privacy zones. The owner sees where it last had a fix. The readings then say they are as last seen, as they do
+  when the phone is quiet.
 - Left out: distance on the "Live now" strip, choosing which readings to show, anything for races.
 - Update size on real drives: 2 to 3 rows and 200 to 300 bytes a second, 1.5 KB at most; a 33-minute drive so
   far is about 200 KB. The page redraws in 14 ms per second of a two-hour drive.
+
+Deployed 2026-12-21: site and registry `20261221-live-v1` (no migration). Checked in prod the same day with a second
+user: the stream of a finished drive comes through Traefik and Cloudflare as `text/event-stream`, uncompressed and
+uncached, with its first bytes in 67 ms; an unknown drive is a 404; nothing says "live" while nobody records.
+⚠ unverified: a real drive in prod, second by second, for its owner and for someone it is shared with. On the local
+stack both work, also when the registry restarts while someone watches (the page is back about 2 s after it is up).
 
 ### 5. Admin (later)
 
