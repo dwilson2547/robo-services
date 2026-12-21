@@ -2,13 +2,13 @@
  {
   "device_id": "stack-phone",
   "display_name": "Test phone",
-  "last_seen_at": "2026-12-20T23:16:09Z",
-  "upload_key_at": "2026-12-17T23:16:09Z"
+  "last_seen_at": "2026-12-21T00:06:13Z",
+  "upload_key_at": "2026-12-18T00:06:13Z"
  },
  {
   "device_id": "stack-old-phone",
   "display_name": "stack-old-phone",
-  "last_seen_at": "2026-11-20T23:16:09Z",
+  "last_seen_at": "2026-11-21T00:06:13Z",
   "upload_key_at": null
  }
 ]

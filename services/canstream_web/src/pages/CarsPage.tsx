@@ -2,18 +2,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, useBlocker, useNavigate, useParams } from 'react-router-dom'
 
 import {
-  ApiError, type DbcChoice, type Vehicle, type VehicleIn, createVehicle, deleteRoadScale, deleteVehicle, listDbcs,
-  listRoadScales, listSessions, listVehicles, setRoadScale, updateVehicle,
+  ApiError, type DbcChoice, type Share, type Vehicle, type VehicleIn, createVehicle, deleteRoadScale, deleteVehicle,
+  listDbcs, listRoadScales, listSessions, listShares, listVehicles, setRoadScale, updateVehicle,
 } from '../api/client'
 import { type Resource, useResource } from '../api/useResource'
 import { SignedOut } from '../auth/session'
 import { Combobox, type Option } from '../components/Combobox'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { Field } from '../components/Field'
+import { RemoveShare, ShareDialog } from '../components/ShareDialog'
 import { Empty, ErrorState, Loading } from '../components/States'
 import { Toast } from '../components/Toast'
 import { formatFilter, parseFilter } from '../lib/canFilter'
 import { dateText } from '../lib/format'
+import { endsText } from '../lib/sharing'
 import * as RS from '../lib/roadScale'
 import { scaleText } from '../lib/units'
 
@@ -382,6 +384,7 @@ function CarEditor(props: {
       </form>
 
       {car && <RoadScales car={car} onScales={props.onScales} />}
+      {car && <CarSharing car={car} />}
 
       {car && (
         <div className="danger-zone">
@@ -392,7 +395,10 @@ function CarEditor(props: {
       {deleting && car && (
         <ConfirmDialog title={`Delete ${car.name}?`} confirmLabel="Delete car" busy={deleting.busy} error={deleting.error}
           onConfirm={remove} onCancel={() => setDeleting(null)}>
-          <p>Its road-scale entries are deleted with it. Its drives stay; their road levels go back to ×1 when they're next re-rated.</p>
+          <p>
+            Its road-scale entries and its shares are deleted with it: people it's shared with stop seeing its drives.
+            Its drives stay; their road levels go back to ×1 when they're next re-rated.
+          </p>
         </ConfirmDialog>
       )}
 
@@ -539,6 +545,62 @@ function RoadScales({ car, onScales }: { car: Vehicle; onScales: (carId: number,
           onConfirm={remove} onCancel={() => setRemoving(null)}>
           <p>Drives from then on use the entry before it (or ×1), and are re-rated within a couple of minutes.</p>
         </ConfirmDialog>
+      )}
+    </section>
+  )
+}
+
+/** Who sees every drive of the car (past and new), with Remove; Share opens the Share dialog for the car. */
+function CarSharing({ car }: { car: Vehicle }) {
+  const shares = useResource(listShares, [])
+  const [fresh, setFresh] = useState<Share[] | null>(null)
+  const [sharing, setSharing] = useState(false)
+  const [removing, setRemoving] = useState<Share | null>(null)
+  const [refreshError, setRefreshError] = useState<string | null>(null)
+  const all = fresh ?? (shares.status === 'ready' ? shares.data.by_me : null)
+  const mine = all?.filter((s) => s.kind === 'car' && s.vehicle_id === car.id) ?? null
+  const refresh = useCallback(() => {
+    listShares().then(
+      (x) => {
+        setFresh(x.by_me)
+        setRefreshError(null)
+      },
+      (e: unknown) => !(e instanceof SignedOut) && setRefreshError(e instanceof ApiError ? e.message : String(e)),
+    )
+  }, [])
+
+  return (
+    <section className="road-scales" aria-labelledby="car-sharing-title">
+      <div className="map-head">
+        <h3 id="car-sharing-title">Sharing</h3>
+        <button className="btn small" onClick={() => setSharing(true)}>Share</button>
+      </div>
+      <p className="muted">People who see every drive of {car.name}, past and new. <Link to="/sharing">Everything you share</Link></p>
+      {shares.status === 'loading' && !fresh && <Loading what="who it's shared with" />}
+      {shares.status === 'error' && !fresh && (
+        <ErrorState title="Couldn't load who it's shared with" message={shares.error.message} onRetry={shares.reload} />
+      )}
+      {refreshError && <div className="field-error" role="alert">Couldn't refresh the list: {refreshError}</div>}
+      {mine && mine.length === 0 && <p>Not shared with anyone.</p>}
+      {mine && mine.length > 0 && (
+        <ul className="people">
+          {mine.map((s) => (
+            <li key={s.id}>
+              <span><strong>{s.grantee.name}</strong>{s.grantee.email && <span className="sub">{s.grantee.email}</span>}</span>
+              <span className="muted">
+                {s.include_live && <span className="pill">Live</span>} {s.active ? `Ends: ${endsText(s)}` : endsText(s)}
+              </span>
+              <button className="btn small danger" onClick={() => setRemoving(s)}>Remove</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {sharing && (
+        <ShareDialog target={{ kind: 'car', vehicleId: car.id, vehicleName: car.name }} onClose={() => setSharing(false)}
+          onChanged={refresh} />
+      )}
+      {removing && (
+        <RemoveShare share={removing} onCancel={() => setRemoving(null)} onDone={() => { setRemoving(null); refresh() }} />
       )}
     </section>
   )

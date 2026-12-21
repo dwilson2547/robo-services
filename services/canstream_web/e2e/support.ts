@@ -33,12 +33,24 @@ const json = (route: Route, status: number, body: unknown) =>
 interface Car { id: number; name: string; can_filter: number[]; [k: string]: unknown }
 interface Scale { id: number; valid_from: string; scale: number; note: string | null }
 interface Phone { device_id: string; upload_key_at: string | null }
+interface Person { id: number; name: string; email: string | null }
+export interface MockShare {
+  id: number; kind: 'drive' | 'car'; source_session: string | null; started_at: string | null; vehicle_id: number | null
+  vehicle_name: string | null; owner: Person; grantee: Person; include_live: boolean; ends_at: string | null
+  created_at: string; active: boolean; hidden: boolean
+}
+interface Zone { id: number; name: string; lat: number; lon: number; radius_m: number; created_at: string; updated_at: string }
+interface Drive { source_session: string; started_at: string | null; vehicle_id: number | null; owner: Person | null; shared_with: Person[] }
 
 /** What the mocked API holds for one test: it changes as the page saves, as the registry would. */
 export interface ApiState {
   cars: Car[]
   scales: Record<number, Scale[]>
   phones: Phone[]
+  shares: { by_me: MockShare[]; with_me: MockShare[] }
+  zones: Zone[]
+  /** who /people finds, whatever the query (two letters or more) */
+  people: Person[]
   /** every write the page sent: method, path and body */
   writes: { method: string; path: string; body: unknown }[]
 }
@@ -53,8 +65,19 @@ export async function recordedApi(page: Page): Promise<ApiState> {
     cars: fixture<Car[]>('vehicles'),
     scales: { 1: fixture<Scale[]>('road-scales-1'), 2: fixture<Scale[]>('road-scales-2') },
     phones: fixture<Phone[]>('devices'),
+    shares: fixture('shares'),
+    zones: fixture<Zone[]>('zones'),
+    people: fixture<Person[]>('people-other'),
     writes: [],
   }
+  const me = fixture<Person>('me')
+  const now = '2026-12-20T12:00:00Z'
+  const drives = () => fixture<Drive[]>('sessions')
+  /** who active shares let see one of my drives, as the registry works it out */
+  const audienceOf = (d: Drive) => state.shares.by_me
+    .filter((s) => s.active && (s.source_session === d.source_session || (s.kind === 'car' && s.vehicle_id === d.vehicle_id)))
+    .map((s) => s.grantee)
+  const withAudience = (d: Drive) => (d.owner ? d : { ...d, shared_with: audienceOf(d) })
   let nextId = 100
   const byFrom = (a: Scale, b: Scale) => a.valid_from.localeCompare(b.valid_from)
   await page.route('**/api/app/**', async (route) => {
@@ -107,14 +130,79 @@ export async function recordedApi(page: Page): Promise<ApiState> {
     }
     if (p === '/sessions') {
       const car = url.searchParams.get('vehicle_id')
-      const all = fixture<{ vehicle_id: number | null }[]>('sessions')
-      return json(route, 200, car ? all.filter((s) => s.vehicle_id === Number(car)) : all)
+      const whose = url.searchParams.get('whose') ?? 'mine'
+      const hidden = new Set(state.shares.with_me.filter((s) => s.hidden).map((s) => s.source_session))
+      const rows = drives()
+        .filter((d) => whose === 'all' ? !hidden.has(d.source_session) : whose === 'shared' ? d.owner && !hidden.has(d.source_session) : !d.owner)
+        .filter((d) => !car || d.vehicle_id === Number(car))
+      return json(route, 200, rows.map(withAudience))
+    }
+    if (p === '/people') {
+      const q = url.searchParams.get('q') ?? ''
+      return json(route, 200, q.trim().length < 2 ? [] : state.people)
+    }
+    if (p === '/shares' && method === 'POST') {
+      const drive = body.source_session ? drives().find((d) => d.source_session === body.source_session && !d.owner) : null
+      const car = body.vehicle_id ? state.cars.find((c) => c.id === body.vehicle_id) : null
+      if (!drive && !car) return json(route, 404, { detail: body.source_session ? 'session not found' : 'vehicle not found' })
+      if (body.ends_at && Date.parse(body.ends_at) <= Date.now()) {
+        return json(route, 422, { detail: [{ loc: ['body', 'ends_at'], msg: 'The end has to be in the future', type: 'value_error' }] })
+      }
+      const taken = state.shares.by_me.filter((s) => s.active && body.grantee_ids.includes(s.grantee.id)
+        && (drive ? s.source_session === drive.source_session : s.kind === 'car' && s.vehicle_id === car!.id))
+      if (taken.length) return json(route, 409, { detail: `${taken.map((s) => s.grantee.name).join(', ')} already has access` })
+      const made: MockShare[] = body.grantee_ids.map((gid: number) => ({
+        id: nextId++, kind: drive ? 'drive' : 'car', source_session: drive?.source_session ?? null,
+        started_at: drive?.started_at ?? null, vehicle_id: drive ? drive.vehicle_id : car!.id,
+        vehicle_name: drive ? (state.cars.find((c) => c.id === drive.vehicle_id)?.name ?? null) : car!.name,
+        owner: me, grantee: state.people.find((x) => x.id === gid)!, include_live: body.include_live,
+        ends_at: body.ends_at, created_at: now, active: true, hidden: false,
+      }))
+      state.shares.by_me = [...made, ...state.shares.by_me]
+      return json(route, 201, made)
+    }
+    if (p === '/shares') return json(route, 200, state.shares)
+    const shareRoute = p.match(/^\/shares\/(\d+)(\/hidden)?$/)
+    if (shareRoute) {
+      const sid = Number(shareRoute[1])
+      if (shareRoute[2]) {
+        const s = state.shares.with_me.find((x) => x.id === sid)
+        if (!s) return json(route, 404, { detail: 'share not found' })
+        s.hidden = body.hidden
+        return json(route, 200, s)
+      }
+      const s = state.shares.by_me.find((x) => x.id === sid)
+      if (!s) return json(route, 404, { detail: 'share not found' })
+      if (method === 'DELETE') {
+        state.shares.by_me = state.shares.by_me.filter((x) => x.id !== sid)
+        return route.fulfill({ status: 204 })
+      }
+      Object.assign(s, { include_live: body.include_live, ends_at: body.ends_at, active: true })
+      return json(route, 200, s)
+    }
+    if (p === '/zones' && method === 'POST') {
+      const z = { ...body, id: nextId++, created_at: now, updated_at: now }
+      state.zones.push(z)
+      return json(route, 201, z)
+    }
+    if (p === '/zones') return json(route, 200, [...state.zones].sort((a, b) => a.name.localeCompare(b.name)))
+    const zoneRoute = p.match(/^\/zones\/(\d+)$/)
+    if (zoneRoute) {
+      const i = state.zones.findIndex((z) => z.id === Number(zoneRoute[1]))
+      if (i < 0) return json(route, 404, { detail: 'zone not found' })
+      if (method === 'DELETE') {
+        state.zones.splice(i, 1)
+        return route.fulfill({ status: 204 })
+      }
+      state.zones[i] = { ...state.zones[i], ...body, updated_at: now }
+      return json(route, 200, state.zones[i])
     }
     const m = p.match(/^\/sessions\/([^/]+)(?:\/(summary|track))?$/)
     if (m) {
       const [, id, part] = m
       const file = path.join(FIXTURES, `${part ?? 'session'}-${decodeURIComponent(id)}.json`)
       if (req.method() === 'DELETE') return route.fulfill({ status: 204 })
+      if (!part && fs.existsSync(file)) return json(route, 200, withAudience(JSON.parse(fs.readFileSync(file, 'utf8'))))
       if (fs.existsSync(file)) return json(route, 200, JSON.parse(fs.readFileSync(file, 'utf8')))
       if (part === 'track' && fs.existsSync(path.join(FIXTURES, `session-${id}.json`))) {
         return json(route, 200, { source_session: id, columns: fixture<{ columns: string[] }>('track-stack-a').columns, rows: [] })

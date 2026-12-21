@@ -1,0 +1,143 @@
+{
+ "source_session": "stack-shared",
+ "device_id": "other-phone",
+ "version": 9,
+ "frames_used": 80,
+ "frames_received": 80,
+ "metrics": {
+  "road": {
+   "k": 0.62,
+   "axis": "quaternion",
+   "hits": [],
+   "bands": [
+    1.33,
+    1.73,
+    2.16,
+    2.7
+   ],
+   "scale": 1,
+   "rated_km": 0.771,
+   "km_by_level": {
+    "1": 0.227,
+    "2": 0.13,
+    "3": 0.414,
+    "4": 0,
+    "5": 0
+   },
+   "median_rough": 1.56,
+   "bands_version": 1,
+   "roughest_500m": {
+    "lat": 10.018064,
+    "lon": 20.023847,
+    "end_s": 71,
+    "level": 3,
+    "start_s": 31,
+    "length_m": 501,
+    "mean_rough": 1.79
+   }
+  },
+  "stops": 1,
+  "brakes": {
+   "max_kpa": 70,
+   "seconds": 21,
+   "applications": 3
+  },
+  "engine": {
+   "max_rpm": 2350,
+   "avg_rpm_moving": 2149,
+   "seconds_above_4000": 0
+  },
+  "events": {
+   "hard_braking": 0,
+   "thresholds_g": {
+    "hard_braking": -0.35,
+    "sharp_cornering": 0.4,
+    "hard_acceleration": 0.3
+   },
+   "sharp_cornering": 0,
+   "hard_acceleration": 0
+  },
+  "idle_s": 12,
+  "shifts": 8,
+  "corners": [],
+  "gears_s": {
+   "1": 3,
+   "2": 4,
+   "3": 16,
+   "4": 45
+  },
+  "peaks_g": {
+   "braking": -0.204,
+   "lateral": 0.106,
+   "acceleration": 0.255,
+   "lateral_left": 0,
+   "lateral_right": 0.106
+  },
+  "quality": {
+   "yaw_axis": [
+    0,
+    0,
+    1
+   ],
+   "frames_used": 80,
+   "lateral_signed": true,
+   "frames_received": 80,
+   "completeness_pct": 100,
+   "imu_points_filled": 0,
+   "incomplete_frames": 0,
+   "roles_unavailable": [
+    "steering_deg",
+    "oil_temp_c",
+    "wheel_fl_kph",
+    "wheel_fr_kph",
+    "wheel_rl_kph",
+    "wheel_rr_kph"
+   ],
+   "intervals_without_gps": 0
+  },
+  "version": 9,
+  "moving_s": 68,
+  "speed_kph": {
+   "max_can": 50,
+   "max_gps": 50,
+   "avg_moving": 42.6
+  },
+  "duration_s": 80,
+  "interval_s": 1,
+  "processing": {
+   "frames_timed": 80,
+   "upload_lag_s": {
+    "max": 1,
+    "p50": 1,
+    "p95": 1
+   },
+   "pipeline_lag_s": {
+    "max": 1,
+    "p50": 1,
+    "p95": 1
+   },
+   "summary_after_end_s": 2642695
+  },
+  "selector_s": {
+   "D": 72,
+   "P": 8
+  },
+  "started_at": "2026-11-20T10:00:00+00:00",
+  "wheel_slip": null,
+  "distance_km": {
+   "can": 0.805,
+   "gps": 0.804,
+   "odometer": 0.805
+  },
+  "braking_events": [],
+  "temperatures_c": {
+   "oil": null,
+   "coolant": {
+    "end": 76.4,
+    "max": 76.4,
+    "start": 70.1
+   }
+  }
+ },
+ "computed_at": "2026-12-21T00:06:14.696365Z"
+}

@@ -34,7 +34,8 @@ async function get(p) {
 const fixtures = {
   me: await get('/me'),
   vehicles: await get('/vehicles'),
-  sessions: await get('/sessions?limit=30&offset=0'),
+  // the Drives page's default: yours and the ones shared with you
+  sessions: await get('/sessions?limit=30&offset=0&whose=all'),
   'session-stack-a': await get('/sessions/stack-a'),
   'session-stack-rec': await get('/sessions/stack-rec'),
   'session-stack-empty': await get('/sessions/stack-empty'),
@@ -47,8 +48,16 @@ const fixtures = {
   'road-scales-2': await get('/vehicles/2/road-scales'),
   tracks: await get('/tracks'),
   devices: await get('/devices'),
+  // plan step 3: sharing. stack-shared is the other user's, seen through their privacy zone
+  shares: await get('/shares'),
+  zones: await get('/zones'),
+  'people-other': await get('/people?q=other'),
+  'session-stack-shared': await get('/sessions/stack-shared'),
+  'summary-stack-shared': await get('/sessions/stack-shared/summary'),
+  'track-stack-shared': await get('/sessions/stack-shared/track'),
 }
-if (fixtures.sessions.length !== 3) throw new Error(`expected the 3 seeded drives, got ${fixtures.sessions.length}: re-seed first`)
+if (fixtures.sessions.length !== 4) throw new Error(`expected the 4 seeded drives, got ${fixtures.sessions.length}: re-seed first`)
+if (fixtures.shares.by_me.length !== 1 || fixtures.shares.with_me.length !== 1) throw new Error('expected the seeded shares: re-seed first')
 if (!fixtures.devices.some((d) => d.upload_key_at)) throw new Error('the seeded phone has no upload key: re-seed first')
 fs.mkdirSync(OUT, { recursive: true })
 for (const [name, body] of Object.entries(fixtures)) {

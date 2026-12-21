@@ -8,5 +8,7 @@
  "completeness_pct": 0,
  "vehicle_id": 1,
  "vehicle_name": "Test car",
- "summary": null
+ "summary": null,
+ "owner": null,
+ "shared_with": []
 }

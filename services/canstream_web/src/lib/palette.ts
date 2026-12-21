@@ -7,6 +7,7 @@ export const TEXT = '#E6EDF3'
 export const MUTED = '#8B949E'
 export const PRIMARY = '#4FC3F7'
 export const GOOD = '#3FB950'
+export const WARN = '#D29922'
 export const BAD = '#FF7B72'
 /** The shared cursor, on the map, the timeline and the g-g plot. */
 export const CURSOR = '#FFFFFF'

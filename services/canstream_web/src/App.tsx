@@ -12,6 +12,7 @@ import { CarsPage } from './pages/CarsPage'
 import { DrivePage } from './pages/DrivePage'
 import { DrivesPage } from './pages/DrivesPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { SharingPage } from './pages/SharingPage'
 import { FindTracksPage, TrackPage, TracksPage } from './pages/TracksPage'
 
 interface Viewer {
@@ -43,6 +44,7 @@ export default function App() {
         <Route path="tracks" element={<TracksPage />} />
         <Route path="tracks/find" element={<FindTracksPage />} />
         <Route path="tracks/:id" element={<TrackPage />} />
+        <Route path="sharing" element={<SharingPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>
@@ -130,6 +132,7 @@ function TopBar({ me, onSignOut }: { me: Me; onSignOut: () => Promise<void> }) {
         </NavLink>
         <NavLink to="/cars">Cars</NavLink>
         <NavLink to="/tracks">Tracks</NavLink>
+        <NavLink to="/sharing">Sharing</NavLink>
         <NavLink to="/settings">Settings</NavLink>
       </nav>
       <div className="account" ref={menu}>

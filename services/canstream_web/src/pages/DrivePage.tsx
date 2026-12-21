@@ -2,16 +2,18 @@ import { type CSSProperties, Fragment, type ReactNode, useCallback, useEffect, u
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import { useViewer } from '../App'
-import { ApiError, type AppSession, deleteSession, getSession, getSummary, getTrack } from '../api/client'
+import { ApiError, type AppSession, type Person, deleteSession, getSession, getSummary, getTrack } from '../api/client'
 import { type Resource, useResource } from '../api/useResource'
 import { SignedOut } from '../auth/session'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { GgPlot } from '../components/GgPlot'
 import { RoadBar } from '../components/RoadBar'
 import { RouteMap } from '../components/RouteMap'
+import { ShareDialog } from '../components/ShareDialog'
 import { Empty, ErrorState, Loading } from '../components/States'
 import { Timeline } from '../components/Timeline'
 import { driveTitle, stateLabel } from '../lib/format'
+import { audience } from '../lib/sharing'
 import { type Moment, type MomentKind, momentColor, momentDetail, momentTitle, moments as momentsOf } from '../lib/moments'
 import { type DriveSummary, RATED_FROM_KPH, lines, parseSummary, roadShares, roadText, tiles } from '../lib/summary'
 import {
@@ -30,6 +32,9 @@ export function DrivePage() {
   const summary = useResource(() => getSummary(id).then(parseSummary), [id])
   const track = useResource(() => getTrack(id).then(parseTrack), [id])
   const [cursorS, setCursorS] = useState<number | null>(null)
+  const [sharing, setSharing] = useState(false)
+  // who can see it, refreshed in place after a share changes (a reload would close the dialog)
+  const [sharedWith, setSharedWith] = useState<{ id: string; people: Person[] } | null>(null)
   const mapRef = useRef<HTMLDivElement>(null)
 
   const points = track.status === 'ready' ? track.data : NO_POINTS
@@ -50,6 +55,12 @@ export function DrivePage() {
     document.title = `${title} · CANStream`
   }, [title])
 
+  const sharesChanged = useCallback(() => {
+    getSession(id).then((x) => setSharedWith({ id, people: x.shared_with }), () => {
+      // the dialog's own list shows the change; the header catches up on the next visit
+    })
+  }, [id])
+
   const reloadAll = () => {
     session.reload()
     summary.reload()
@@ -60,7 +71,7 @@ export function DrivePage() {
   if (session.status === 'error') {
     return session.error.status === 404 ? (
       <Empty title="Drive not found">
-        <div>It may have been deleted, or it isn't one of yours.</div>
+        <div>It may have been deleted, or it isn't yours and isn't shared with you (any more).</div>
         <Link to="/">Go to your drives</Link>
       </Empty>
     ) : (
@@ -71,6 +82,7 @@ export function DrivePage() {
   const s = session.data
   const pill = stateLabel(s.state, s.completeness_pct)
   const nothingArrived = s.state !== 'open' && s.completeness_pct !== null && s.completeness_pct <= 0
+  const people = sharedWith?.id === id ? sharedWith.people : s.shared_with
 
   return (
     <>
@@ -80,9 +92,19 @@ export function DrivePage() {
           <h1>{title}</h1>
           <div className="muted">
             {s.vehicle_name ?? 'No car'} · <span className={`pill ${pill.tone}`}>{pill.text}</span>
+            {s.owner ? (
+              <> · Shared by <strong className="who">{s.owner.name}</strong>: places they keep private are left out</>
+            ) : people.length > 0 && (
+              <> · Shared with <strong className="who" title={people.map((p) => p.name).join(', ')}>{audience(people)}</strong></>
+            )}
           </div>
         </div>
+        {!s.owner && <button className="btn" onClick={() => setSharing(true)}>Share</button>}
       </div>
+      {sharing && (
+        <ShareDialog target={{ kind: 'drive', sourceSession: s.source_session, title, vehicleId: s.vehicle_id, vehicleName: s.vehicle_name }}
+          onClose={() => setSharing(false)} onChanged={sharesChanged} />
+      )}
       <StateBanner s={s} onRefresh={reloadAll} />
       <div className="drive-grid">
         <div className="stack">
@@ -398,13 +420,13 @@ function DetailsCard({ s, sum, units }: { s: AppSession; sum: DriveSummary | nul
         ['Mode', 'Mode', s.mode ?? '–'],
         ['Recording', 'Recording', <span className="num" style={{ wordBreak: 'break-all' }}>{s.source_session}</span>],
       ]} />
-      <div style={{ marginTop: 16 }}>
+      {!s.owner && <div style={{ marginTop: 16 }}>
         <button className="btn danger" disabled={recording} onClick={() => setConfirming(true)}
           title={recording ? "A drive can't be deleted while it's recording" : undefined}>
           Delete drive
         </button>
         {recording && <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>Can't delete while it's recording.</div>}
-      </div>
+      </div>}
       {confirming && (
         <ConfirmDialog title="Delete this drive?" confirmLabel="Delete drive" busy={busy} error={error}
           onConfirm={remove} onCancel={() => { setConfirming(false); setError(null) }}>

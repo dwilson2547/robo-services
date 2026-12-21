@@ -99,6 +99,13 @@ export interface SessionHeadline {
  *  complete / incomplete: ended, with every frame or some missing. */
 export type SessionState = 'open' | 'unterminated' | 'complete' | 'incomplete'
 
+/** Someone who has signed in, as others see them; email null when the sign-in service never shared one. */
+export interface Person {
+  id: number
+  name: string
+  email: string | null
+}
+
 export interface AppSession {
   source_session: string
   device_id: string
@@ -110,7 +117,14 @@ export interface AppSession {
   vehicle_id: number | null
   vehicle_name: string | null
   summary: SessionHeadline | null
+  /** whose drive it is, when it isn't yours (someone shared it with you) */
+  owner: Person | null
+  /** on your own drives: who an active share lets see it */
+  shared_with: Person[]
 }
+
+/** Your drives, the ones shared with you, or both. */
+export type Whose = 'all' | 'mine' | 'shared'
 
 /** A car as the registry takes it (VehicleIn): every field, so a save never drops one. */
 export interface VehicleIn {
@@ -177,8 +191,8 @@ const enc = encodeURIComponent
 
 export const getMe = () => api<Me>('/me')
 export const listVehicles = () => api<Vehicle[]>('/vehicles')
-export function listSessions(opts: { limit: number; offset: number; vehicleId?: number | null }) {
-  const q = new URLSearchParams({ limit: String(opts.limit), offset: String(opts.offset) })
+export function listSessions(opts: { limit: number; offset: number; vehicleId?: number | null; whose?: Whose }) {
+  const q = new URLSearchParams({ limit: String(opts.limit), offset: String(opts.offset), whose: opts.whose ?? 'mine' })
   if (opts.vehicleId != null) q.set('vehicle_id', String(opts.vehicleId))
   return api<AppSession[]>(`/sessions?${q}`)
 }
@@ -213,3 +227,67 @@ export const addTracks = (token: string, indices: number[]) =>
 
 export const listDevices = () => api<AppDevice[]>('/devices')
 export const revokeUploadKey = (deviceId: string) => api<void>(`/devices/${enc(deviceId)}/upload-key`, { method: 'DELETE' })
+
+/** A drive, or every drive of a car, that its owner lets one person see (view only). */
+export interface Share {
+  id: number
+  kind: 'drive' | 'car'
+  /** a drive share's drive, and when it started */
+  source_session: string | null
+  started_at: string | null
+  /** the car: a car share's, or a drive share's drive's (null: the drive has none) */
+  vehicle_id: number | null
+  vehicle_name: string | null
+  owner: Person
+  grantee: Person
+  include_live: boolean
+  /** null: until removed */
+  ends_at: string | null
+  created_at: string
+  /** false: past its end (only your own ended shares are listed) */
+  active: boolean
+  /** hidden from the person's own lists; the drive still opens */
+  hidden: boolean
+}
+
+/** What you share (ended shares too, until removed) and what others share with you (active only). */
+export interface Shares {
+  by_me: Share[]
+  with_me: Share[]
+}
+
+/** A drive (source_session) or a car (vehicle_id), never both. */
+export interface ShareIn {
+  source_session?: string
+  vehicle_id?: number
+  grantee_ids: number[]
+  include_live: boolean
+  ends_at: string | null
+}
+
+export interface ZoneIn {
+  name: string
+  lat: number
+  lon: number
+  radius_m: number
+}
+
+/** A privacy zone: inside it, nobody you share with sees your route, its moments or its road. */
+export interface Zone extends ZoneIn {
+  id: number
+  created_at: string
+  updated_at: string
+}
+
+export const findPeople = (q: string) => api<Person[]>(`/people?${new URLSearchParams({ q })}`)
+export const listShares = () => api<Shares>('/shares')
+export const createShares = (s: ShareIn) => api<Share[]>('/shares', send('POST', s))
+export const updateShare = (id: number, s: { include_live: boolean; ends_at: string | null }) =>
+  api<Share>(`/shares/${id}`, send('PUT', s))
+export const removeShare = (id: number) => api<void>(`/shares/${id}`, { method: 'DELETE' })
+export const setShareHidden = (id: number, hidden: boolean) => api<Share>(`/shares/${id}/hidden`, send('PUT', { hidden }))
+
+export const listZones = () => api<Zone[]>('/zones')
+export const createZone = (z: ZoneIn) => api<Zone>('/zones', send('POST', z))
+export const updateZone = (id: number, z: ZoneIn) => api<Zone>(`/zones/${id}`, send('PUT', z))
+export const deleteZone = (id: number) => api<void>(`/zones/${id}`, { method: 'DELETE' })

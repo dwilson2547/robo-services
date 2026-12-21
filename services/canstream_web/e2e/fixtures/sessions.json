@@ -3,13 +3,15 @@
   "source_session": "stack-rec",
   "device_id": "stack-phone",
   "mode": "trip",
-  "started_at": "2026-12-20T23:14:37Z",
+  "started_at": "2026-12-21T00:04:41Z",
   "ended_at": null,
   "state": "open",
   "completeness_pct": null,
   "vehicle_id": 1,
   "vehicle_name": "Test car",
-  "summary": null
+  "summary": null,
+  "owner": null,
+  "shared_with": []
  },
  {
   "source_session": "stack-a",
@@ -37,7 +39,15 @@
      "5": 0.583
     }
    }
-  }
+  },
+  "owner": null,
+  "shared_with": [
+   {
+    "id": 2,
+    "name": "Other Driver",
+    "email": "other@example.com"
+   }
+  ]
  },
  {
   "source_session": "stack-empty",
@@ -49,6 +59,42 @@
   "completeness_pct": 0,
   "vehicle_id": 1,
   "vehicle_name": "Test car",
-  "summary": null
+  "summary": null,
+  "owner": null,
+  "shared_with": []
+ },
+ {
+  "source_session": "stack-shared",
+  "device_id": "other-phone",
+  "mode": "trip",
+  "started_at": "2026-11-20T10:00:00Z",
+  "ended_at": "2026-11-20T10:01:20Z",
+  "state": "complete",
+  "completeness_pct": 100,
+  "vehicle_id": 3,
+  "vehicle_name": "Roadster",
+  "summary": {
+   "distance_km": 0.804,
+   "duration_s": 80,
+   "moving_s": 68,
+   "avg_moving_kph": 42.6,
+   "max_kph": 50,
+   "road": {
+    "rated_km": 0.771,
+    "km_by_level": {
+     "1": 0.227,
+     "2": 0.13,
+     "3": 0.414,
+     "4": 0,
+     "5": 0
+    }
+   }
+  },
+  "owner": {
+   "id": 2,
+   "name": "Other Driver",
+   "email": "other@example.com"
+  },
+  "shared_with": []
  }
 ]
