@@ -52,6 +52,7 @@ export function ZoneMap(props: {
       m.remove()
       map.current = null
       pin.current = null
+      placed.current = false
     }
   }, [])
 

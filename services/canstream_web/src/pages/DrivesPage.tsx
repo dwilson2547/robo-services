@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 
 import { useViewer } from '../App'
@@ -181,7 +181,6 @@ function DriveRow({ d, units, whose }: { d: AppSession; units: U.Units; whose: W
   const s = d.summary
   const pill = stateLabel(d.state, d.completeness_pct)
   const road = s?.road
-  const dash = <span className="muted">–</span>
   return (
     <tr onClick={() => navigate(href)}>
       <td>
@@ -189,22 +188,32 @@ function DriveRow({ d, units, whose }: { d: AppSession; units: U.Units; whose: W
           {driveTitle(d.started_at, d.source_session)}
         </Link>
       </td>
-      {whose !== 'mine' && <td>{d.owner ? d.owner.name : <span className="muted">You</span>}</td>}
-      <td>{d.vehicle_name ?? <span className="muted">No car</span>}</td>
-      <td className="right num">{s?.distance_km != null ? U.distance(s.distance_km, units) : dash}</td>
-      <td className="right num">{s?.moving_s != null ? U.duration(s.moving_s) : dash}</td>
-      <td className="right num">{s?.avg_moving_kph != null ? U.speed(s.avg_moving_kph, units) : dash}</td>
-      <td className="right num">{s?.max_kph != null ? U.speed(s.max_kph, units) : dash}</td>
-      <td>
+      {whose !== 'mine' && <Cell label="Driver">{d.owner ? d.owner.name : <span className="muted">You</span>}</Cell>}
+      <Cell label="Car">{d.vehicle_name ?? <span className="muted">No car</span>}</Cell>
+      <Cell label="Distance" num>{s?.distance_km != null && U.distance(s.distance_km, units)}</Cell>
+      <Cell label="Moving" num>{s?.moving_s != null && U.duration(s.moving_s)}</Cell>
+      <Cell label="Avg speed" num>{s?.avg_moving_kph != null && U.speed(s.avg_moving_kph, units)}</Cell>
+      <Cell label="Top speed" num>{s?.max_kph != null && U.speed(s.max_kph, units)}</Cell>
+      <Cell label="Road">
         {road && road.rated_km > 0
-          ? <RoadBar kmByLevel={ROAD_BANDS.map((_, i) => road.km_by_level[String(i + 1)] ?? 0)} ratedKm={road.rated_km} />
-          : dash}
-      </td>
-      <td>
+          && <RoadBar kmByLevel={ROAD_BANDS.map((_, i) => road.km_by_level[String(i + 1)] ?? 0)} ratedKm={road.rated_km} />}
+      </Cell>
+      <Cell label="Data">
         <span className={`pill ${pill.tone}`}>{pill.text}</span>
         {!s && d.state !== 'open' && (d.completeness_pct ?? 100) > 0 && <span className="muted"> · no summary yet</span>}
-      </td>
-      {whose !== 'shared' && <td>{d.owner ? dash : audience(d.shared_with) || dash}</td>}
+      </Cell>
+      {whose !== 'shared' && <Cell label="Shared with">{!d.owner && audience(d.shared_with)}</Cell>}
     </tr>
+  )
+}
+
+/** One value of a drive: a dash when there is none. On a phone the row is a card, where the label
+ *  shows beside the value and an empty one is left out. */
+function Cell({ label, num, children }: { label: string; num?: boolean; children: ReactNode }) {
+  const empty = !children
+  return (
+    <td data-label={label} className={[num && 'right num', empty && 'none'].filter(Boolean).join(' ') || undefined}>
+      {empty ? <span className="muted">–</span> : children}
+    </td>
   )
 }

@@ -83,8 +83,8 @@ export function SettingsPage() {
                 {list.map((d) => (
                   <tr key={d.device_id}>
                     <td>{d.display_name}{d.display_name !== d.device_id && <div className="sub">{d.device_id}</div>}</td>
-                    <td>{d.last_seen_at ? dateTimeText(d.last_seen_at) : 'Never'}</td>
-                    <td>{d.upload_key_at ? `Since ${dateTimeText(d.upload_key_at)}` : <span className="muted">None</span>}</td>
+                    <td data-label="Last seen">{d.last_seen_at ? dateTimeText(d.last_seen_at) : 'Never'}</td>
+                    <td data-label="Upload key">{d.upload_key_at ? `Since ${dateTimeText(d.upload_key_at)}` : <span className="muted">None</span>}</td>
                     <td className="right">
                       {d.upload_key_at && (
                         <button className="btn small danger" onClick={() => setRevoking({ device: d, busy: false, error: null })}>Revoke…</button>

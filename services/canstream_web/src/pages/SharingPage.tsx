@@ -82,9 +82,9 @@ function SharedByMe({ shares, onChanged, onToast }: { shares: Share[]; onChanged
                   {shareWhat(s)}
                 </Link>
               </td>
-              <td>{s.grantee.name}{s.grantee.email && <span className="sub">{s.grantee.email}</span>}</td>
-              <td>{s.include_live ? 'Yes' : 'No'}</td>
-              <td>{endsText(s)}</td>
+              <td data-label="With">{s.grantee.name}{s.grantee.email && <span className="sub">{s.grantee.email}</span>}</td>
+              <td data-label="Live view">{s.include_live ? 'Yes' : 'No'}</td>
+              <td data-label="Ends">{endsText(s)}</td>
               <td className="right nowrap">
                 <button className="btn small" onClick={() => setChanging(s)}>Change</button>{' '}
                 <button className="btn small danger" onClick={() => setRemoving(s)}>Remove</button>
@@ -227,8 +227,8 @@ function SharedWithMe({ shares, onChanged, onToast }: { shares: Share[]; onChang
           <tbody>
             {shown.map((s) => (
               <tr key={s.id} className={s.hidden ? 'ended' : ''}>
-                <td>{s.owner.name}{s.owner.email && <span className="sub">{s.owner.email}</span>}</td>
-                <td>
+                <td data-label="From">{s.owner.name}{s.owner.email && <span className="sub">{s.owner.email}</span>}</td>
+                <td data-label="What">
                   {/* a hidden car's drives are in no list, so there is nothing to link to until it's shown again */}
                   {s.kind === 'car' && s.hidden ? shareWhat(s) : (
                     <Link to={s.kind === 'drive' ? `/drives/${encodeURIComponent(s.source_session ?? '')}` : `/?whose=shared&car=${s.vehicle_id}`}>
@@ -236,9 +236,9 @@ function SharedWithMe({ shares, onChanged, onToast }: { shares: Share[]; onChang
                     </Link>
                   )}
                 </td>
-                <td>{s.include_live ? 'Allowed' : 'No'}</td>
-                <td>{dateText(s.created_at)}</td>
-                <td>{endsText(s)}</td>
+                <td data-label="Live view">{s.include_live ? 'Allowed' : 'No'}</td>
+                <td data-label="Since">{dateText(s.created_at)}</td>
+                <td data-label="Ends">{endsText(s)}</td>
                 <td className="right nowrap">
                   <button className="btn small" disabled={busy === s.id} onClick={() => hide(s, !s.hidden)}>
                     {s.hidden ? 'Show again' : 'Hide from my list'}
