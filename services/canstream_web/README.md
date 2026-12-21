@@ -105,5 +105,4 @@ docker build -t dwilson2547/robo-services-canstream-web:$tag services/canstream_
 
 Then set `canstreamWeb.image.tag` in `helm/robo-services/values.yaml` and push. Argo deploys
 the `robo-services` app; refresh it and watch the rollout. The site needs the registry
-version that has the shares, zones and `whose` routes (`registry.image.tag` `20261220-share-v1` or
-later).
+version that has the live stream (`registry.image.tag` `20261221-live-v1` or later).
