@@ -6,13 +6,14 @@ privacy zones. This prefix is the only part of the registry exposed publicly."""
 from typing import Literal
 
 from pydantic import BaseModel
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app import device_tokens
-from app.auth import current_user, current_user_or_device
-from app.db import get_db
+from app.auth import current_user, current_user_or_device, signed_in, user_for_sub
+from app.db import SessionLocal, get_db
 from datetime import UTC, datetime
 
 from app.api.sessions import summary_out
@@ -23,12 +24,15 @@ from app.schemas.app_api import (
     AppCandidateOut, AppDeviceOut, AppDiscoverIn, AppDiscoverOut, AppIngestIn, AppIngestOut, AppTrackOut,
     DbcChoice, MeOut, RoadScaleIn, RoadScaleOut, VehicleIn, VehicleOut,
 )
+from app.services import live
 from app.services import osm as osm_service
 from app.services import tracks as track_service
 from app.services import track_metrics
 from app.config import settings
 from app.schemas.sessions import AppSessionOut, SessionSummaryOut, TrackOut
-from app.services.sessions import TRACK_COLUMNS, delete_vehicle_state, derive_state, fetch_track
+from app.services.sessions import (
+    TRACK_COLUMNS, delete_vehicle_state, derive_state, fetch_track, open_sessions, road_scale_of,
+)
 from app.services.sharing import active, covered_for, person_out, readable_session, trim_metrics, trim_track
 
 import logging
@@ -137,18 +141,6 @@ def delete_road_scale(vehicle_id: int, scale_id: int, user: User = Depends(curre
     return _road_scales(db, vehicle.id)
 
 
-def road_scale_of(db: Session, row: RecordingSession) -> float:
-    """The road scale a drive uses: its vehicle's latest from on or before its start (the
-    query drive-summary runs too), 1.0 without one."""
-    if row.vehicle_id is None:
-        return 1.0
-    at = row.started_at or row.created_at
-    hit = (db.query(VehicleRoadScale.scale)
-           .filter(VehicleRoadScale.vehicle_id == row.vehicle_id, VehicleRoadScale.valid_from <= at)
-           .order_by(VehicleRoadScale.valid_from.desc()).first())
-    return hit[0] if hit else 1.0
-
-
 def _my_session(db: Session, user: User, source_session: str) -> RecordingSession:
     """One of the caller's sessions (recorded under their account); 404 for anyone else's."""
     row = (
@@ -224,6 +216,22 @@ def my_session_track(source_session: str, user: User = Depends(current_user), db
                        road_scale=road_scale_of(db, row))
     return {"source_session": row.source_session, "columns": TRACK_COLUMNS,
             "rows": trim_track(TRACK_COLUMNS, rows, reading.zones)}
+
+
+@router.get("/sessions/{source_session}/live", response_class=StreamingResponse)
+def watch_session(source_session: str, authorization: str | None = Header(default=None)):
+    """A drive as it is recorded, as server-sent events (app/services/live.py): the caller's
+    own, or one shared with them with live view, cut by the owner's privacy zones as its route
+    is. Ends when the drive does, when the caller may no longer watch it, or with their sign-in."""
+    # not Depends(current_user): a database session it opened would stay open as long as the stream
+    claims, token = signed_in(authorization)
+    if not settings.timescale_database_url:
+        raise HTTPException(status_code=503, detail="Timescale is not configured")
+    with SessionLocal() as db:
+        user_id = user_for_sub(db, claims["sub"], token).id
+    view = live.View(source_session, user_id, until=datetime.fromtimestamp(claims["exp"], UTC))
+    return StreamingResponse(live.events(view), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 def _my_session_laps(db: Session, user: User, source_session: str):
@@ -321,6 +329,8 @@ def _session_out(row: RecordingSession, vehicle_name: str | None, metrics: dict 
         "vehicle_id": row.vehicle_id, "vehicle_name": vehicle_name,
         "summary": _headline(metrics) if metrics else None,
         "owner": owner, "shared_with": shared_with or [],
+        "last_heard_at": row.last_frame_received_at,
+        "watching": live.watching(row.source_session, row.device_id) if owner is None else [],
     }
 
 
@@ -355,6 +365,7 @@ def my_sessions(
     offset: int = Query(0, ge=0),
     vehicle_id: int | None = Query(None, description="only this vehicle's sessions"),
     whose: Literal["mine", "shared", "all"] = Query("mine", description="the caller's, shared with them, or both"),
+    recording: bool = Query(False, description="only the ones still being recorded"),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
@@ -369,6 +380,8 @@ def my_sessions(
     query = _sessions_with_names(db).filter({"mine": mine, "shared": shared, "all": or_(mine, shared)}[whose])
     if vehicle_id is not None:
         query = query.filter(RecordingSession.vehicle_id == vehicle_id)
+    if recording:
+        query = query.filter(open_sessions(now))
     rows = (
         query.order_by(RecordingSession.started_at.desc().nulls_last(), RecordingSession.id.desc())
         .offset(offset)

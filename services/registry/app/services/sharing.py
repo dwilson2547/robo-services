@@ -152,26 +152,27 @@ def trim_track(columns: list[str], rows: list[list], zones: list[PrivacyZone]) -
     return [r for r, d in zip(rows, drop) if not d]
 
 
+def trim_moments(moments: list, zones: list[PrivacyZone]) -> list:
+    """Located moments (corners, braking, road hits) without the ones in the zones' hidden areas."""
+    areas = [hidden_area(z) for z in zones]
+    return [m for m in moments if not (isinstance(m, dict) and _hidden(areas, m.get("lat"), m.get("lon")))]
+
+
 def trim_metrics(metrics: dict, zones: list[PrivacyZone]) -> dict:
     """A drive summary without the located moments in the zones' hidden areas (corners,
     braking, road hits, the roughest stretch); its figures stay whole."""
     if not zones:
         return metrics
-    areas = [hidden_area(z) for z in zones]
     out = copy.deepcopy(metrics)
-
-    def outside(items):
-        return [x for x in items if not (isinstance(x, dict) and _hidden(areas, x.get("lat"), x.get("lon")))]
-
     for key in ("corners", "braking_events"):
         if isinstance(out.get(key), list):
-            out[key] = outside(out[key])
+            out[key] = trim_moments(out[key], zones)
     road = out.get("road")
     if isinstance(road, dict):
         if isinstance(road.get("hits"), list):
-            road["hits"] = outside(road["hits"])
+            road["hits"] = trim_moments(road["hits"], zones)
         worst = road.get("roughest_500m")
-        if isinstance(worst, dict) and _hidden(areas, worst.get("lat"), worst.get("lon")):
+        if worst is not None and not trim_moments([worst], zones):
             road["roughest_500m"] = None
     return out
 

@@ -11,13 +11,18 @@ rather than treating anything short of 100 % as a failure.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
 from sqlalchemy import and_, func
+from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.models import RecordingSession
+from app.models import RecordingSession, VehicleRoadScale
+from app.services.gforce import g_forces
+from app.services.road import Road, road
 
 UNTERMINATED_AFTER = timedelta(minutes=30)
 
@@ -66,42 +71,39 @@ TRACK_COLUMNS = ["s", "lat", "lon", "speed_kph", "rpm", "throttle_pct", "brake_o
                  "lon_g", "lat_g", "road", "rough"]
 
 
-def fetch_track(database_url: str, source_session: str, device_id: str, road_scale: float = 1.0) -> list[list]:
-    """A session's route from Timescale vehicle_state, one row per interval with a GPS
-    fix, in TRACK_COLUMNS order: seconds from the first row, lat, lon, speed (CAN, else
-    GPS), the vehicle's role columns (null where its DBC maps nothing), and g (gforce.py:
-    lon_g + speeding up, lat_g + turning right; lat_g null when the drive's GPS headings
-    can't tell left from right), and the road (road.py, on the vehicle's road_scale): `road` the
-    level 1-5 and `rough` the smoothed index, null where the row isn't rated."""
-    import psycopg2
+# the vehicle_state columns those values come from
+TRACK_SOURCE = ("t", "lat", "lon", "speed_kph", "gps_speed_kph", "rpm", "throttle_pct", "brake_on", "gear", "prndl",
+                "brake_kpa", "heading_deg", "gyro_mean", "imu_samples", "imu_up", "accel_cov", "accel_peaks")
 
-    from app.services.gforce import g_forces
-    from app.services.road import road
 
-    query = """
-        SELECT extract(epoch FROM t - min(t) OVER ()) AS s, lat, lon, speed_kph, gps_speed_kph,
-               rpm, throttle_pct, brake_on, gear, prndl, brake_kpa, heading_deg, gyro_mean,
-               imu_samples, imu_up, accel_cov, accel_peaks
-        FROM telemetry.vehicle_state
-        WHERE source_session = %s AND device_id = %s
-        ORDER BY t
-    """
-    with psycopg2.connect(database_url) as conn, conn.cursor() as cur:
-        cur.execute(query, (source_session, device_id))
-        rows = cur.fetchall()
+def fetch_rows(conn: Any, source_session: str, device_id: str, columns: Sequence[str] = TRACK_SOURCE,
+               written_since: datetime | None = None) -> list[dict[str, Any]]:
+    """A session's vehicle_state rows from Timescale (a psycopg2 connection), in time order;
+    with `written_since`, only those written from then on."""
+    from psycopg2 import sql
 
-    # g over every row, fix or not: a row's neighbours set its longitudinal g
-    g = g_forces([
-        {"t": float(s), "speed_kph": kph, "gps_speed_kph": gps_kph, "heading_deg": heading, "gyro_mean": gyro}
-        for s, _, _, kph, gps_kph, *_, heading, gyro, _, _, _, _ in rows
-    ])
+    query = sql.SQL("SELECT {} FROM telemetry.vehicle_state WHERE source_session = %s AND device_id = %s").format(
+        sql.SQL(", ").join(map(sql.Identifier, columns)))
+    args: list[Any] = [source_session, device_id]
+    if written_since is not None:
+        query += sql.SQL(" AND written_at >= %s")
+        args.append(written_since)
+    with conn.cursor() as cur:
+        cur.execute(query + sql.SQL(" ORDER BY t"), args)
+        return [dict(zip(columns, row)) for row in cur.fetchall()]
+
+
+def track_rows(rows: list[dict[str, Any]], road_scale: float = 1.0) -> tuple[list[list], Road]:
+    """Every row's values in TRACK_COLUMNS order, GPS fix or not, and the road they were rated
+    by: seconds from the first row, lat, lon, speed (CAN, else GPS), the vehicle's role columns
+    (null where its DBC maps nothing), g (gforce.py: lon_g + speeding up, lat_g + turning
+    right; lat_g null when the drive's GPS headings can't tell left from right), and the road
+    (road.py, on the vehicle's road_scale): `road` the level 1-5 and `rough` the smoothed
+    index, null where the row isn't rated. `rows` is a whole drive in time order: a row's
+    neighbours set its g and its road."""
+    g = g_forces(rows)
     lateral = g.lateral if g.signed else [None] * len(rows)
-    # the road over every row too: a row's neighbours set its smoothed index
-    rd = road([
-        {"t": float(s), "speed_kph": kph, "gps_speed_kph": gps_kph, "imu_samples": samples, "imu_up": up,
-         "accel_cov": cov, "accel_peaks": peaks}
-        for s, _, _, kph, gps_kph, *_, samples, up, cov, peaks in rows
-    ], g.yaw_axis, road_scale)
+    rd = road(rows, g.yaw_axis, road_scale)
 
     def r1(x):
         return None if x is None else round(float(x), 1)
@@ -110,12 +112,33 @@ def fetch_track(database_url: str, source_session: str, device_id: str, road_sca
         return None if x is None else round(float(x), 2)
 
     return [
-        [round(float(s), 1), lat, lon, r1(kph if kph is not None else gps_kph), r1(rpm), r1(throttle), brake, r1(gear),
-         prndl, r1(brake_kpa), r2(lon_g), r2(lat_g), level, r2(rough)]
-        for (s, lat, lon, kph, gps_kph, rpm, throttle, brake, gear, prndl, brake_kpa, *_), lon_g, lat_g, level, rough
-        in zip(rows, g.longitudinal, lateral, rd.level, rd.rough)
-        if lat is not None and lon is not None
-    ]
+        [round((r["t"] - rows[0]["t"]).total_seconds(), 1), r["lat"], r["lon"],
+         r1(r["speed_kph"] if r["speed_kph"] is not None else r["gps_speed_kph"]), r1(r["rpm"]), r1(r["throttle_pct"]),
+         r["brake_on"], r1(r["gear"]), r["prndl"], r1(r["brake_kpa"]), r2(lon_g), r2(lat_g), level, r2(rough)]
+        for r, lon_g, lat_g, level, rough in zip(rows, g.longitudinal, lateral, rd.level, rd.rough)
+    ], rd
+
+
+def fetch_track(database_url: str, source_session: str, device_id: str, road_scale: float = 1.0) -> list[list]:
+    """A session's route: its track_rows that have a GPS fix."""
+    import psycopg2
+
+    with psycopg2.connect(database_url) as conn:
+        rows, _ = track_rows(fetch_rows(conn, source_session, device_id), road_scale)
+    i_lat, i_lon = TRACK_COLUMNS.index("lat"), TRACK_COLUMNS.index("lon")
+    return [r for r in rows if r[i_lat] is not None and r[i_lon] is not None]
+
+
+def road_scale_of(db: Session, row: RecordingSession) -> float:
+    """The road scale a drive uses: its vehicle's latest from on or before its start (the
+    query drive-summary runs too), 1.0 without one."""
+    if row.vehicle_id is None:
+        return 1.0
+    at = row.started_at or row.created_at
+    hit = (db.query(VehicleRoadScale.scale)
+           .filter(VehicleRoadScale.vehicle_id == row.vehicle_id, VehicleRoadScale.valid_from <= at)
+           .order_by(VehicleRoadScale.valid_from.desc()).first())
+    return hit[0] if hit else 1.0
 
 
 def delete_vehicle_state(database_url: str, source_session: str, device_id: str) -> int:

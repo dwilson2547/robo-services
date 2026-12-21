@@ -141,15 +141,20 @@ def user_for_sub(db: Session, sub: str, token: str) -> User:
     return user
 
 
-def current_user(authorization: str | None = Header(default=None), db: Session = Depends(get_db)) -> User:
+def signed_in(authorization: str | None) -> tuple[dict, str]:
+    """An Authorization header's claims and its access token; 401 when it isn't good."""
     scheme, _, token = (authorization or "").partition(" ")
     if scheme.lower() != "bearer" or not token:
         raise HTTPException(status_code=401, detail="bearer token required", headers={"WWW-Authenticate": "Bearer"})
     try:
-        claims = validate_access_token(token.strip())
+        return validate_access_token(token.strip()), token.strip()
     except TokenRejected as exc:
         raise HTTPException(status_code=401, detail=f"invalid token: {exc}", headers={"WWW-Authenticate": "Bearer"})
-    return user_for_sub(db, claims["sub"], token.strip())
+
+
+def current_user(authorization: str | None = Header(default=None), db: Session = Depends(get_db)) -> User:
+    claims, token = signed_in(authorization)
+    return user_for_sub(db, claims["sub"], token)
 
 
 def current_user_or_device(authorization: str | None = Header(default=None), db: Session = Depends(get_db)) -> User:

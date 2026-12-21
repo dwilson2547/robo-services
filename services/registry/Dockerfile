@@ -36,4 +36,6 @@ COPY alembic.ini ./
 COPY --from=ui-builder /ui/dist ./app/static/
 
 EXPOSE 8000
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+# exec: uvicorn gets the stop signal itself. Live views (app/services/live.py) stay open for as
+# long as someone watches, so a stop waits 5 s for them; their pages connect to the next one.
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 5"]

@@ -79,6 +79,8 @@ class AppSessionOut(BaseModel):
     summary: SummaryHeadline | None
     owner: PersonOut | None = None  # whose it is, when it isn't the caller's
     shared_with: list[PersonOut] = []  # who an active share lets see it (the caller's own only)
+    last_heard_at: datetime | None = None  # when its last frame reached the pipeline
+    watching: list[str] = []  # who has its live page open, by name (the caller's own only)
 
 
 class TrackOut(BaseModel):
