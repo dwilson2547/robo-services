@@ -7,9 +7,9 @@ import {
 import { useResource } from '../api/useResource'
 import { useShares } from '../api/useShares'
 import { SignedOut } from '../auth/session'
-import { ENDS_LABELS, type Ends, audience, driveOf, endsAt, endsText, todayInput } from '../lib/sharing'
+import { type Ends, LIVE_HELP, audience, driveOf, endsAt, endsText } from '../lib/sharing'
 import { ConfirmDialog } from './ConfirmDialog'
-import { Field } from './Field'
+import { EndsPicker } from './EndsPicker'
 import { ErrorState, Loading } from './States'
 import { Toast } from './Toast'
 
@@ -154,24 +154,11 @@ export function ShareDialog({ target, onClose, onChanged }: {
         <label className="check">
           <input type="checkbox" checked={includeLive} onChange={(e) => setIncludeLive(e.target.checked)} />
           Let them watch while you drive
-          <span className="help">Live view comes to the website next; this choice is kept for it.</span>
+          <span className="help">{LIVE_HELP}</span>
         </label>
 
-        <div className="ends-row">
-          <Field label="Ends" error={fields.ends_at}>
-            {(input) => (
-              <select {...input} value={ends} onChange={(e) => { setEnds(e.target.value as Ends); setFields({}) }}>
-                {(Object.keys(ENDS_LABELS) as Ends[]).map((k) => <option key={k} value={k}>{ENDS_LABELS[k]}</option>)}
-              </select>
-            )}
-          </Field>
-          {ends === 'date' && (
-            <Field label="Day">
-              {(input) => <input {...input} type="date" min={todayInput(new Date())} value={day}
-                onChange={(e) => { setDay(e.target.value); setFields({}) }} />}
-            </Field>
-          )}
-        </div>
+        <EndsPicker value={ends} day={day} error={fields.ends_at}
+          onChange={(value, on) => { setEnds(value); setDay(on); setFields({}) }} />
 
         {error && <div className="field-error" role="alert">{error}</div>}
         <div className="actions">
@@ -187,18 +174,7 @@ export function ShareDialog({ target, onClose, onChanged }: {
           {access && (
             <ul className="people">
               <li><span><strong>You</strong></span><span className="muted">Owner</span></li>
-              {access.direct.map((s) => (
-                <li key={s.id}>
-                  <span>
-                    <strong>{s.grantee.name}</strong>
-                    {s.grantee.email && <span className="sub">{s.grantee.email}</span>}
-                  </span>
-                  <span className="muted">
-                    {s.include_live && <span className="pill">Live</span>} {s.active ? `Ends: ${endsText(s)}` : endsText(s)}
-                  </span>
-                  <button className="btn small danger" onClick={() => setRemoving(s)}>Remove</button>
-                </li>
-              ))}
+              {access.direct.map((s) => <SharedPerson key={s.id} share={s} onRemove={() => setRemoving(s)} />)}
               {access.viaCar.map((s) => (
                 <li key={s.id}>
                   <span>
@@ -225,6 +201,19 @@ export function ShareDialog({ target, onClose, onChanged }: {
       )}
       {toast && <Toast message={toast.message} onDone={closeToast} action={toastAction} />}
     </div>
+  )
+}
+
+/** Someone who has access, on what terms, with Remove: a row of a `people` list. */
+export function SharedPerson({ share: s, onRemove }: { share: Share; onRemove: () => void }) {
+  return (
+    <li>
+      <span><strong>{s.grantee.name}</strong>{s.grantee.email && <span className="sub">{s.grantee.email}</span>}</span>
+      <span className="muted">
+        {s.include_live && <span className="pill">Live</span>} {s.active ? `Ends: ${endsText(s)}` : endsText(s)}
+      </span>
+      <button className="btn small danger" onClick={onRemove}>Remove</button>
+    </li>
   )
 }
 

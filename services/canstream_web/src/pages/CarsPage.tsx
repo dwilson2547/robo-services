@@ -11,12 +11,11 @@ import { SignedOut } from '../auth/session'
 import { Combobox, type Option } from '../components/Combobox'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { Field } from '../components/Field'
-import { RemoveShare, ShareDialog } from '../components/ShareDialog'
+import { RemoveShare, ShareDialog, SharedPerson } from '../components/ShareDialog'
 import { Empty, ErrorState, Loading } from '../components/States'
 import { Toast } from '../components/Toast'
 import { formatFilter, parseFilter } from '../lib/canFilter'
 import { dateText } from '../lib/format'
-import { endsText } from '../lib/sharing'
 import * as RS from '../lib/roadScale'
 import { scaleText } from '../lib/units'
 
@@ -571,15 +570,7 @@ function CarSharing({ car }: { car: Vehicle }) {
       {mine && mine.length === 0 && <p>Not shared with anyone.</p>}
       {mine && mine.length > 0 && (
         <ul className="people">
-          {mine.map((s) => (
-            <li key={s.id}>
-              <span><strong>{s.grantee.name}</strong>{s.grantee.email && <span className="sub">{s.grantee.email}</span>}</span>
-              <span className="muted">
-                {s.include_live && <span className="pill">Live</span>} {s.active ? `Ends: ${endsText(s)}` : endsText(s)}
-              </span>
-              <button className="btn small danger" onClick={() => setRemoving(s)}>Remove</button>
-            </li>
-          ))}
+          {mine.map((s) => <SharedPerson key={s.id} share={s} onRemove={() => setRemoving(s)} />)}
         </ul>
       )}
       {sharing && (

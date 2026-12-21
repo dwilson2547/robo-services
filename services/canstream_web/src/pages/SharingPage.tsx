@@ -10,15 +10,14 @@ import { useResource } from '../api/useResource'
 import { useShares } from '../api/useShares'
 import { SignedOut } from '../auth/session'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+import { EndsPicker } from '../components/EndsPicker'
 import { Field } from '../components/Field'
 import { RemoveShare } from '../components/ShareDialog'
 import { Empty, ErrorState, Loading } from '../components/States'
 import { Toast } from '../components/Toast'
 import { type LatLon, ZoneMap } from '../components/ZoneMap'
 import { dateText } from '../lib/format'
-import {
-  ENDS_LABELS, type Ends, ZONE_MAX_M, ZONE_MIN_M, endsAt, endsText, shareWhat, todayInput, zoneSize,
-} from '../lib/sharing'
+import { type Ends, LIVE_HELP, ZONE_MAX_M, ZONE_MIN_M, endsAt, endsText, shareWhat, zoneSize } from '../lib/sharing'
 import { parseTrack } from '../lib/track'
 import type { Units } from '../lib/units'
 
@@ -83,7 +82,10 @@ function SharedByMe({ shares, onChanged, onToast }: { shares: Share[]; onChanged
                 </Link>
               </td>
               <td data-label="With">{s.grantee.name}{s.grantee.email && <span className="sub">{s.grantee.email}</span>}</td>
-              <td data-label="Live view">{s.include_live ? 'Yes' : 'No'}</td>
+              <td data-label="Live view">
+                {s.include_live ? 'Yes' : 'No'}
+                {s.waiting && <span className="sub">Still recording: opens for them once the drive is over</span>}
+              </td>
               <td data-label="Ends">{endsText(s)}</td>
               <td className="right nowrap">
                 <button className="btn small" onClick={() => setChanging(s)}>Change</button>{' '}
@@ -154,23 +156,10 @@ function ChangeShare({ share, onDone, onCancel }: { share: Share; onDone: () => 
         <label className="check">
           <input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} />
           Let them watch while you drive
+          <span className="help">{LIVE_HELP}</span>
         </label>
-        <div className="ends-row">
-          <Field label="Ends" error={endsError}>
-            {(input) => (
-              <select {...input} value={ends} onChange={(e) => { setEnds(e.target.value as ChangeEnds); setEndsError(null) }}>
-                {keep && <option value="keep">As it is: {endsText(share)}</option>}
-                {(Object.keys(ENDS_LABELS) as Ends[]).map((k) => <option key={k} value={k}>{ENDS_LABELS[k]}</option>)}
-              </select>
-            )}
-          </Field>
-          {ends === 'date' && (
-            <Field label="Day">
-              {(input) => <input {...input} type="date" min={todayInput(new Date())} value={day}
-                onChange={(e) => { setDay(e.target.value); setEndsError(null) }} />}
-            </Field>
-          )}
-        </div>
+        <EndsPicker value={ends} day={day} error={endsError} keep={keep ? `As it is: ${endsText(share)}` : undefined}
+          onChange={(value, on) => { setEnds(value); setDay(on); setEndsError(null) }} />
         {!share.active && <p className="help">It ended {share.ends_at ? dateText(share.ends_at) : ''}: a new end shares it again.</p>}
         {error && <div className="field-error" role="alert">{error}</div>}
         <div className="actions">
@@ -230,11 +219,12 @@ function SharedWithMe({ shares, onChanged, onToast }: { shares: Share[]; onChang
                 <td data-label="From">{s.owner.name}{s.owner.email && <span className="sub">{s.owner.email}</span>}</td>
                 <td data-label="What">
                   {/* a hidden car's drives are in no list, so there is nothing to link to until it's shown again */}
-                  {s.kind === 'car' && s.hidden ? shareWhat(s) : (
+                  {(s.kind === 'car' && s.hidden) || s.waiting ? shareWhat(s) : (
                     <Link to={s.kind === 'drive' ? `/drives/${encodeURIComponent(s.source_session ?? '')}` : `/?whose=shared&car=${s.vehicle_id}`}>
                       {shareWhat(s)}
                     </Link>
                   )}
+                  {s.waiting && <span className="sub">Still recording: opens once the drive is over</span>}
                 </td>
                 <td data-label="Live view">{s.include_live ? 'Allowed' : 'No'}</td>
                 <td data-label="Since">{dateText(s.created_at)}</td>
@@ -253,7 +243,8 @@ function SharedWithMe({ shares, onChanged, onToast }: { shares: Share[]; onChang
   )
 }
 
-type Draft = ZoneIn & { id: number | null }
+/** The zone being written: `id` null for a new one, `at` null until its pin is on the map. */
+interface Draft { id: number | null; name: string; at: LatLon | null; radius_m: number }
 
 const DEFAULT_RADIUS_M = 300
 
@@ -285,12 +276,17 @@ function Zones({ units, onToast }: { units: Units; onToast: (t: string) => void 
     if (location.hash === '#zones') section.current?.scrollIntoView()
   }, [location.hash])
 
-  // no zones yet: look where the latest drive began. Only a starting view, so a failure just leaves the world map.
+  // no zones yet: look where the latest drive began, and put a new zone still without a pin there.
+  // A failure just leaves the world map.
   const none = saved?.length === 0
   useEffect(() => {
     if (!none) return
     let live = true
-    latestStart().then((at) => live && setStart(at), () => {})
+    latestStart().then((at) => {
+      if (!live) return
+      setStart(at)
+      setDraft((d) => d && { ...d, at: d.at ?? at })
+    }, () => {})
     return () => {
       live = false
     }
@@ -302,13 +298,12 @@ function Zones({ units, onToast }: { units: Units; onToast: (t: string) => void 
   })
 
   const add = () => {
-    const at = view.current ?? start
-    setDraft({ id: null, name: saved?.length ? '' : 'Home', lat: at?.[0] ?? 0, lon: at?.[1] ?? 0, radius_m: DEFAULT_RADIUS_M })
+    setDraft({ id: null, name: saved?.length ? '' : 'Home', at: view.current ?? start, radius_m: DEFAULT_RADIUS_M })
     setFields({})
     setError(null)
   }
   const edit = (z: Zone) => {
-    setDraft({ id: z.id, name: z.name, lat: z.lat, lon: z.lon, radius_m: z.radius_m })
+    setDraft({ id: z.id, name: z.name, at: [z.lat, z.lon], radius_m: z.radius_m })
     setFields({})
     setError(null)
   }
@@ -317,10 +312,11 @@ function Zones({ units, onToast }: { units: Units; onToast: (t: string) => void 
     if (!draft) return
     const name = draft.name.trim()
     if (!name) return setFields({ name: 'Give the zone a name' })
+    if (!draft.at) return setFields({ place: 'Click the map to put the pin where the zone goes' })
     setBusy(true)
     setError(null)
     setFields({})
-    const body: ZoneIn = { name, lat: draft.lat, lon: draft.lon, radius_m: draft.radius_m }
+    const body: ZoneIn = { name, lat: draft.at[0], lon: draft.at[1], radius_m: draft.radius_m }
     ;(draft.id === null ? createZone(body) : updateZone(draft.id, body)).then(
       () => {
         setBusy(false)
@@ -366,14 +362,18 @@ function Zones({ units, onToast }: { units: Units; onToast: (t: string) => void 
       </div>
       <p className="help">
         Nobody you share with sees your route inside a zone, or the moments and road there: on every shared drive, past ones too.
-        You always see your own drives whole.
+        You always see your own drives whole. What they miss is a wider area than the circle, and off-centre, so where your
+        route breaks off doesn't point at the pin.
       </p>
       {zones.status === 'loading' && !list && <Loading what="your privacy zones" />}
       {zones.status === 'error' && !list && <ErrorState title="Can't load your privacy zones" message={zones.error.message} onRetry={zones.reload} />}
       {saved && (
         <div className="zones-grid">
           <ZoneMap zones={saved.filter((z) => z.id !== draft?.id)} editing={draft} start={start}
-            onMove={([lat, lon]) => setDraft((d) => d && { ...d, lat, lon })}
+            onMove={(at) => {
+              setDraft((d) => d && { ...d, at })
+              setFields({})
+            }}
             onPick={(z) => !busy && edit(z)}
             onView={(c) => { view.current = c }} />
           <div>
@@ -389,7 +389,10 @@ function Zones({ units, onToast }: { units: Units; onToast: (t: string) => void 
                     aria-valuetext={zoneSize(draft.radius_m, units)}
                     onChange={(e) => setDraft({ ...draft, radius_m: Number(e.target.value) })} />}
                 </Field>
-                <p className={fields.place ? 'field-error' : 'help'}>{fields.place ?? 'Drag the pin, or click the map, to move the zone.'}</p>
+                <p className={fields.place ? 'field-error' : 'help'}>
+                  {fields.place ?? (draft.at ? 'Drag the pin, or click the map, to move the zone.'
+                    : 'Click the map where the zone goes. From far out, each click zooms in first.')}
+                </p>
                 {error && <div className="field-error" role="alert">{error}</div>}
                 <div className="actions">
                   <button className="btn" onClick={() => setDraft(null)} disabled={busy}>Cancel</button>

@@ -34,6 +34,9 @@ export function endsText(s: Pick<Share, 'ends_at' | 'active'>): string {
   return s.active ? dateTimeText(s.ends_at) : `Ended ${dateText(s.ends_at)}`
 }
 
+/** What letting someone watch means today, and what they get without it. */
+export const LIVE_HELP = 'They can open a drive while it is still recording. Without this it opens for them once it is over.'
+
 export type Ends = 'never' | '24h' | '7d' | 'date'
 
 export const ENDS_LABELS: Record<Ends, string> = {

@@ -14,7 +14,25 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from sqlalchemy import and_, func
+from sqlalchemy.sql.elements import ColumnElement
+
+from app.models import RecordingSession
+
 UNTERMINATED_AFTER = timedelta(minutes=30)
+
+
+def is_open(*, ended_at: datetime | None, started_at: datetime | None, last_frame_received_at: datetime | None,
+            now: datetime) -> bool:
+    """Still recording: no end, and heard from within UNTERMINATED_AFTER."""
+    heard = max((t for t in (last_frame_received_at, started_at) if t is not None), default=None)
+    return ended_at is None and heard is not None and now - heard <= UNTERMINATED_AFTER
+
+
+def open_sessions(now: datetime) -> ColumnElement[bool]:
+    """is_open() as a condition on RecordingSession."""
+    heard = func.greatest(RecordingSession.last_frame_received_at, RecordingSession.started_at)  # skips a null
+    return and_(RecordingSession.ended_at.is_(None), func.coalesce(heard >= now - UNTERMINATED_AFTER, False))
 
 
 @dataclass(frozen=True)
@@ -40,10 +58,8 @@ def derive_state(
     if ended_at is not None:
         complete = frames_expected is not None and frames_received >= frames_expected
         return SessionState("complete" if complete else "incomplete", pct)
-    heard = max((t for t in (last_frame_received_at, started_at) if t is not None), default=None)
-    if heard is None or now - heard > UNTERMINATED_AFTER:
-        return SessionState("unterminated", pct)
-    return SessionState("open", pct)
+    recording = is_open(ended_at=None, started_at=started_at, last_frame_received_at=last_frame_received_at, now=now)
+    return SessionState("open" if recording else "unterminated", pct)
 
 
 TRACK_COLUMNS = ["s", "lat", "lon", "speed_kph", "rpm", "throttle_pct", "brake_on", "gear", "prndl", "brake_kpa",

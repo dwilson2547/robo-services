@@ -118,6 +118,21 @@ Site: the Share dialog, the Sharing page with the zone editor, "Shared with me" 
 Needs from the user: a second account in `phone-gateway-users` for the real-world check (never another
 user's account).
 
+Built 2026-12-20, as above, with these choices:
+
+- `GET /api/app/sessions` takes `whose` (`mine`, `shared`, `all`); without it the list stays the caller's
+  own, which is what the phone asks for.
+- A drive still recording is readable by someone else only through a share with `include_live`. Any other
+  share opens it once it is over, and is marked `waiting` until then.
+- What a zone hides covers its whole circle and reaches further: half its radius or 150 m, whichever is
+  more, and off-centre by a shift drawn when the zone is made (`hidden_area` in
+  `services/registry/app/services/sharing.py`). The Sharing page says so.
+- The person a share is for can hide it from their own lists; the drive's link still opens.
+- Shares and zones go along when a sign-in is merged with an older user of the same email, and so do the
+  user's phones.
+- On a phone's width the tables (Drives, Sharing, Settings) turn into cards.
+- Tested: registry tests (32), unit, mocked browser tests, and the real stack with two people signed in.
+
 ### 4. Live
 
 - Registry: a server-sent-events route for a recording drive (`/sessions/{id}/live`), fed from the

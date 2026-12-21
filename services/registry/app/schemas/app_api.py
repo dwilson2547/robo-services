@@ -196,6 +196,7 @@ class ShareOut(BaseModel):
     created_at: datetime
     active: bool  # not past its end
     hidden: bool  # hidden from the person's own lists
+    waiting: bool  # a drive still recording, shared without live view: readable once it is over
 
 
 class SharesOut(BaseModel):
@@ -204,7 +205,8 @@ class SharesOut(BaseModel):
 
 
 class ZoneIn(BaseModel):
-    """A privacy zone: a circle of 100 m to 2 km."""
+    """A privacy zone: a circle of 100 m to 2 km. What it hides from others covers the circle
+    and reaches further (app/services/sharing.py)."""
 
     name: str = Field(min_length=1, max_length=100)
     lat: float = Field(ge=-90, le=90)

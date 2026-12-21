@@ -23,7 +23,8 @@ from app.schemas.app_api import (
     ZoneOut,
 )
 from app.schemas.sessions import PersonOut
-from app.services.sharing import active, find_people, person_out
+from app.services.sessions import is_open
+from app.services.sharing import active, find_people, new_shift, person_out
 
 router = APIRouter(prefix="/app", tags=["app"])
 
@@ -65,6 +66,9 @@ def _shares_out(db: Session, shares: list[Share], now: datetime) -> list[dict]:
             "owner": person_out(s.owner), "grantee": person_out(s.grantee),
             "include_live": s.include_live, "ends_at": s.ends_at, "created_at": s.created_at,
             "active": s.ends_at is None or s.ends_at > now, "hidden": s.hidden_at is not None,
+            "waiting": drive is not None and not s.include_live and is_open(
+                ended_at=drive.ended_at, started_at=drive.started_at,
+                last_frame_received_at=drive.last_frame_received_at, now=now),
         })
     return out
 
@@ -184,7 +188,7 @@ def add_zone(body: ZoneIn, user: User = Depends(current_user), db: Session = Dep
     drives too."""
     if db.query(PrivacyZone).filter(PrivacyZone.owner_id == user.id).count() >= MAX_ZONES:
         raise HTTPException(status_code=422, detail=f"at most {MAX_ZONES} privacy zones")
-    zone = PrivacyZone(owner_id=user.id, **body.model_dump())
+    zone = PrivacyZone(owner_id=user.id, **body.model_dump(), **new_shift(body.radius_m))
     db.add(zone)
     db.commit()
     db.refresh(zone)
@@ -200,8 +204,13 @@ def _own_zone(db: Session, user: User, zone_id: int) -> PrivacyZone:
 
 @router.put("/zones/{zone_id}", response_model=ZoneOut)
 def change_zone(zone_id: int, body: ZoneIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Rename, move or resize a zone. Moving keeps its shift; a new size gets a new one, since
+    the old one belongs to the old size."""
     zone = _own_zone(db, user, zone_id)
-    for key, value in body.model_dump().items():
+    changes = body.model_dump()
+    if body.radius_m != zone.radius_m:
+        changes |= new_shift(body.radius_m)
+    for key, value in changes.items():
         setattr(zone, key, value)
     zone.updated_at = datetime.now(UTC)
     db.commit()

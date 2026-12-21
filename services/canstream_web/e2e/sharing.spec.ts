@@ -322,6 +322,16 @@ test.describe('the Sharing page', () => {
   })
 })
 
+test('a drive still recording, shared without live view, says when it opens and links nowhere', async ({ page }) => {
+  Object.assign(api.shares.with_me[0], { waiting: true, include_live: false })
+  Object.assign(api.shares.by_me[0], { waiting: true })
+  await page.goto('/sharing')
+  const theirs = section(page, 'Shared with you')
+  await expect(theirs).toContainText('Still recording: opens once the drive is over')
+  await expect(theirs.getByRole('link')).toHaveCount(0)
+  await expect(section(page, 'Shared by you')).toContainText('opens for them once the drive is over')
+})
+
 test.describe('privacy zones', () => {
   const zones = (page: Page) => section(page, 'Privacy zones')
   const map = (page: Page) => page.getByRole('application', { name: 'Privacy zones map' })
@@ -415,5 +425,105 @@ test.describe('privacy zones', () => {
     expect(sent.name).toBe('Home')
     near(sent.lat, 12)
     near(sent.lon, 24)
+  })
+
+  /** No zones yet, and the latest drive's route arrives only when the returned function is called. */
+  async function slowStart(page: Page) {
+    api.zones = []
+    let send = () => {}
+    const sent = new Promise<void>((resolve) => { send = resolve })
+    await page.route('**/api/app/sessions/stack-rec/track', async (r) => {
+      await sent
+      await r.fulfill({ contentType: 'application/json', body: JSON.stringify({ columns: ['s', 'lat', 'lon', 'kph'], rows: [[0, 12, 24, 30], [1, 12.001, 24.001, 30]] }) })
+    })
+    return send
+  }
+
+  /** A click (in the map's middle by default) that zooms in to `zoom`, and the end of that zoom. */
+  async function clickCloser(page: Page, zoom: number, position?: { x: number; y: number }) {
+    const tiles = page.waitForRequest(new RegExp(`tile\\.openstreetmap\\.org/${zoom}/`))
+    await map(page).click({ position })
+    await tiles
+    await expect(map(page).locator('.leaflet-zoom-anim')).toHaveCount(0)
+  }
+
+  test('a new zone has no place until its pin is on the map, and takes the drive\'s start when that arrives', async ({ page }) => {
+    const arrive = await slowStart(page)
+    await page.goto('/sharing')
+    await zones(page).getByRole('button', { name: 'Add a zone' }).click()
+    await expect(zones(page).getByText('Click the map where the zone goes')).toBeVisible()
+    await zones(page).getByRole('button', { name: 'Save zone' }).click()
+    await expect(zones(page).getByText('Click the map to put the pin where the zone goes')).toBeVisible()
+    await expect(map(page).locator('.zone-pin')).toHaveCount(0)
+    expect(api.writes).toEqual([])
+
+    arrive()
+    await expect(map(page).locator('.zone-pin')).toBeVisible()
+    await zones(page).getByRole('button', { name: 'Save zone' }).click()
+    await expect(zones(page).getByRole('listitem')).toHaveText([/Home/])
+    const sent = api.writes[0].body as { lat: number; lon: number }
+    near(sent.lat, 12)
+    near(sent.lon, 24)
+  })
+
+  test('from far out a click zooms in before it places the pin, and a pin placed by hand stays', async ({ page }) => {
+    const arrive = await slowStart(page)
+    await page.goto('/sharing')
+    await zones(page).getByRole('button', { name: 'Add a zone' }).click()
+    // the world map opens on (20, 0): two clicks on its middle zoom in there, the third places the pin
+    for (const zoom of [7, 12]) {
+      await clickCloser(page, zoom)
+      await expect(map(page).locator('.zone-pin')).toHaveCount(0)
+    }
+    await map(page).click()
+    await expect(map(page).locator('.zone-pin')).toBeVisible()
+    const drawn = page.waitForResponse('**/api/app/sessions/stack-rec/track')
+    arrive()
+    await drawn
+    await zones(page).getByRole('button', { name: 'Save zone' }).click()
+    await expect(zones(page).getByRole('listitem')).toHaveText([/Home/])
+    const sent = api.writes[0].body as { lat: number; lon: number }
+    // not where the drive began (12, 24); half a degree is a pixel or two of the world map's first click
+    expect(Math.abs(sent.lat - 20)).toBeLessThan(0.5)
+    expect(Math.abs(sent.lon)).toBeLessThan(0.5)
+  })
+
+  test('a click inside a saved zone places the new one there instead of opening the saved one', async ({ page }) => {
+    await page.goto('/sharing')
+    await expect(zones(page).getByRole('listitem')).toHaveCount(1)
+    await zones(page).getByRole('button', { name: 'Add a zone' }).click()
+    await zones(page).getByRole('textbox', { name: 'Name' }).fill('Garage')
+    const box = (await map(page).boundingBox())!
+    await map(page).click({ position: { x: box.width / 2 + 40, y: box.height / 2 } })
+    await expect(zones(page).getByRole('heading', { name: 'New zone' })).toBeVisible()
+    await expect(zones(page).getByRole('textbox', { name: 'Name' })).toHaveValue('Garage')
+    await zones(page).getByRole('button', { name: 'Save zone' }).click()
+    await expect(zones(page).getByRole('listitem')).toHaveCount(2)
+    expect([api.writes[0].method, api.writes[0].path]).toEqual(['POST', '/zones'])
+    const sent = api.writes[0].body as { lon: number }
+    expect(sent.lon).toBeGreaterThan(20)
+    near(sent.lon, 20)
+  })
+
+  test('a place past the date line is sent as the map names it', async ({ page }) => {
+    await slowStart(page)  // the start never arrives: the world map stays
+    await page.goto('/sharing')
+    await zones(page).getByRole('button', { name: 'Add a zone' }).click()
+    const box = (await map(page).boundingBox())!
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
+    // west by about 170 degrees, then a click towards the right edge: past 180 from there
+    await page.mouse.move(x + 240, y)
+    await page.mouse.down()
+    await page.mouse.move(x - 240, y, { steps: 12 })
+    await page.mouse.up()
+    await clickCloser(page, 7, { x: box.width * 0.75, y: box.height / 2 })
+    await clickCloser(page, 12)
+    await map(page).click()
+    await expect(map(page).locator('.zone-pin')).toBeVisible()
+    await zones(page).getByRole('button', { name: 'Save zone' }).click()
+    await expect(zones(page).getByRole('listitem')).toHaveCount(1)
+    const { lon } = api.writes[0].body as { lon: number }
+    expect(lon).toBeGreaterThan(-180)
+    expect(lon).toBeLessThan(0)
   })
 })

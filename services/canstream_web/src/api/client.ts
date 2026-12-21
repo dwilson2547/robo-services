@@ -248,6 +248,8 @@ export interface Share {
   active: boolean
   /** hidden from the person's own lists; the drive still opens */
   hidden: boolean
+  /** a drive still recording, shared without live view: the person can open it once it is over */
+  waiting: boolean
 }
 
 /** What you share (ended shares too, until removed) and what others share with you (active only). */

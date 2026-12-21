@@ -1,7 +1,8 @@
 # CANStream website
 
-The CANStream app's drives, cars, tracks and settings in a browser, at canstream.danwils.com.
-Everything is behind a sign-in. Plan and later steps (live view, sharing, tracks): `docs/plans/2026-12-20-canstream-web.md`.
+The CANStream app's drives, cars, tracks and settings in a browser, at canstream.danwils.com, plus
+sharing drives and cars with other people who sign in. Everything is behind a sign-in. Plan and
+later steps (live view, admin): `docs/plans/2026-12-20-canstream-web.md`.
 
 - React 18 + TypeScript + Vite, react-router, plain Leaflet with OpenStreetMap tiles.
 - No backend of its own. The registry's app API (`/api/app/*`, the one the phone uses) serves
@@ -19,6 +20,20 @@ Everything is behind a sign-in. Plan and later steps (live view, sharing, tracks
   field a client leaves out, because the phone's save never sends `notes`.
 - A CAN filter saved here reaches the dongle only when the car is next picked in the app: the
   app copies it to the dongle on that pick, not when its car list refreshes.
+- Sharing is view only: one drive, or every drive of a car, past and new. The registry decides who
+  reads what in one place (`services/registry/app/services/sharing.py`) and answers 404 for a drive
+  the caller may not see. A drive still recording is readable only through a share with "Let them
+  watch while you drive"; the other shares open it once it is over (`waiting` in `/shares`).
+- The registry also takes the owner's privacy zones out of the route and out of the summary's
+  corners, braking and hits before anyone else gets them; the site never receives those points.
+  What a zone hides is wider than the circle on the map and off-centre (`hidden_area`), by a shift
+  the API doesn't return. Totals (distance, speeds) stay whole.
+- The zone map takes a place only from zoom 12 on: further out a click zooms in instead, and a new
+  zone has no pin until then.
+- The Drives page asks for `whose=all`. `/sessions` without `whose` still lists only the caller's
+  own drives, which is what the phone app calls.
+- On a phone, `table.drives` rows become cards: a cell's `data-label` is its label there, and a cell
+  without one takes the full width.
 - The router is a data router (`createBrowserRouter` in `main.tsx`), so the car editor can hold
   back navigation while it has unsaved changes (`useBlocker`).
 
@@ -36,9 +51,9 @@ npm run dev        # http://localhost:5173, API proxied to localhost:8088 (vite.
 
 | Command | What it runs |
 |---|---|
-| `npm test` | Unit tests (vitest): formatting, moments, colour scales, sign-in and refresh, CAN filters as the app reads them, road-scale dates, track outlines |
-| `npm run test:e2e` | Browser tests on the built site. The API answers come from `e2e/fixtures/`, recorded from the real stack. Cars, road scales and phone keys change as the page writes them (`e2e/support.ts`), and each test can see what was sent. These tests cover states the stack can't easily reach: servers down, refusals, long lists, a sign-in that won't hold, an OpenStreetMap search (a handwritten answer, `e2e/fixtures/discover.json`) |
-| `npm run test:stack` | Browser tests against the real stack: sign-in, refresh, the registry refusing an expired access, revocation, the loop guard, sign-out, two users kept apart, a real delete, a car edit followed by a phone-style save, road-scale entries, the seeded tracks, an upload-key revoke |
+| `npm test` | Unit tests (vitest): formatting, moments, colour scales, sign-in and refresh, CAN filters as the app reads them, road-scale dates, track outlines, when a share ends |
+| `npm run test:e2e` | Browser tests on the built site. The API answers come from `e2e/fixtures/`, recorded from the real stack. Cars, road scales, phone keys, shares and zones change as the page writes them (`e2e/support.ts`), and each test can see what was sent. These tests cover states the stack can't easily reach: servers down, refusals, long lists, a sign-in that won't hold, a phone-width window, an OpenStreetMap search (a handwritten answer, `e2e/fixtures/discover.json`) |
+| `npm run test:stack` | Browser tests against the real stack: sign-in, refresh, the registry refusing an expired access, revocation, the loop guard, sign-out, two users kept apart, a real delete, a car edit followed by a phone-style save, road-scale entries, the seeded tracks, an upload-key revoke; and with a second browser signed in as the other user, sharing a drive and a car, stopping, hiding, and what a privacy zone takes out |
 
 The real stack is `stack/` (docker compose, project `canstream-web-stack`). It contains:
 
@@ -50,7 +65,7 @@ The real stack is `stack/` (docker compose, project `canstream-web-stack`). It c
 - a front proxy on http://localhost:8088.
 
 ```bash
-stack/stack.sh up     # build, start from empty, seed synthetic drives, cars, phones and tracks (stack/seed/seed.py)
+stack/stack.sh up     # build, start from empty, seed synthetic drives, cars, phones, tracks, shares and zones (stack/seed/seed.py)
 npm run test:stack    # changes the stack: run `up` again before a second run
 stack/stack.sh down   # remove it, volumes included
 ```

@@ -15,12 +15,13 @@ import jwt
 import requests
 from fastapi import Depends, Header, HTTPException
 from jwt import PyJWKClient
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import get_db
 from app import device_tokens
-from app.models import Device, User, Vehicle
+from app.models import Device, PrivacyZone, Share, User, Vehicle
 
 log = logging.getLogger("registry.auth")
 
@@ -71,6 +72,25 @@ def _claims(info: dict) -> tuple[str | None, str | None]:
     return email, name
 
 
+def _hand_over(db: Session, old: User, new: User) -> None:
+    """Give everything `old` owns or was given to `new`, before `old` is deleted: what still
+    points at it then is deleted with it."""
+    for owner in (Vehicle.user_id, Device.user_id, PrivacyZone.owner_id):
+        db.query(owner.class_).filter(owner == old.id).update({owner: new.id})
+    # shares between the two would be shares with oneself; and one open share per person and target
+    db.query(Share).filter(or_(and_(Share.owner_id == old.id, Share.grantee_id == new.id),
+                               and_(Share.owner_id == new.id, Share.grantee_id == old.id))).delete()
+    has = {(s.session_pk, s.vehicle_id)
+           for s in db.query(Share).filter(Share.grantee_id == new.id, Share.revoked_at.is_(None))}
+    for share in db.query(Share).filter(Share.grantee_id == old.id):
+        if share.revoked_at is None and (share.session_pk, share.vehicle_id) in has:
+            db.delete(share)
+        else:
+            share.grantee_id = new.id
+    db.query(Share).filter(Share.owner_id == old.id).update({Share.owner_id: new.id})
+    db.flush()
+
+
 def _complete_placeholder(db: Session, user: User, token: str) -> User:
     """A user created before authentik shared an email (a token from before the app
     asked for the email scope). Once userinfo has it: hand this sub, and anything the
@@ -87,7 +107,7 @@ def _complete_placeholder(db: Session, user: User, token: str) -> User:
     if existing.sub is not None:
         return user  # that email belongs to another sign-in; leave both alone
     sub = user.sub
-    db.query(Vehicle).filter(Vehicle.user_id == user.id).update({Vehicle.user_id: existing.id})
+    _hand_over(db, user, existing)
     db.delete(user)
     db.flush()  # the unique sub is free before it moves
     existing.sub = sub

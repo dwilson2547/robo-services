@@ -224,8 +224,10 @@ def main() -> int:
             db.add_all(SessionFrame(session_pk=sessions[key].id, base_timestamp_us=r["frame_base_us"], gps=1, imu=50,
                                     can=20, received_at=r["received_at"]) for r in rows)
         db.add_all([
-            PrivacyZone(owner_id=driver.id, name="Home", lat=START[0], lon=START[1], radius_m=200),
-            PrivacyZone(owner_id=other.id, name="Other home", lat=SHARED_START[0], lon=SHARED_START[1], radius_m=150),
+            PrivacyZone(owner_id=driver.id, name="Home", lat=START[0], lon=START[1], radius_m=200,
+                        shift_north_m=90, shift_east_m=-60),
+            PrivacyZone(owner_id=other.id, name="Other home", lat=SHARED_START[0], lon=SHARED_START[1], radius_m=150,
+                        shift_north_m=-40, shift_east_m=100),
             Share(owner_id=driver.id, grantee_id=other.id, session_pk=sessions["stack-a"].id),
             Share(owner_id=other.id, grantee_id=driver.id, session_pk=sessions["stack-shared"].id, include_live=True),
         ])

@@ -9,6 +9,7 @@ const [ann, bo, cy] = [person(1, 'Ann'), person(2, 'Bo'), person(3, 'Cy')]
 const share = (over: Partial<Share>): Share => ({
   id: 1, kind: 'drive', source_session: 's1', started_at: '2026-12-01T18:00:00Z', vehicle_id: 1, vehicle_name: 'Test car',
   owner: ann, grantee: bo, include_live: false, ends_at: null, created_at: '2026-12-02T00:00:00Z', active: true, hidden: false,
+  waiting: false,
   ...over,
 })
 

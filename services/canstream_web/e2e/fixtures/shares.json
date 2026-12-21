@@ -19,9 +19,10 @@
    },
    "include_live": false,
    "ends_at": null,
-   "created_at": "2026-12-21T00:06:13.131419Z",
+   "created_at": "2026-12-21T04:11:49.450316Z",
    "active": true,
-   "hidden": false
+   "hidden": false,
+   "waiting": false
   }
  ],
  "with_me": [
@@ -44,9 +45,10 @@
    },
    "include_live": true,
    "ends_at": null,
-   "created_at": "2026-12-21T00:06:13.131419Z",
+   "created_at": "2026-12-21T04:11:49.450316Z",
    "active": true,
-   "hidden": false
+   "hidden": false,
+   "waiting": false
   }
  ]
 }

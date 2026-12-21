@@ -23,7 +23,15 @@ if URL and os.environ.get("DATABASE_URL") == URL:
     from app.config import settings
     from app.db import engine
     from app.main import app
-    from app.services.sharing import ZONE_GAP_S, trim_metrics, trim_track
+    from app.services import sharing
+    from app.services.sharing import (
+        ZONE_GAP_S,
+        hidden_area,
+        new_shift,
+        slack_m,
+        trim_metrics,
+        trim_track,
+    )
     from app.services.tracks import distance_km
 
     KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -65,6 +73,14 @@ def drive(source_session, sub="sub-owner", vehicle_id=None, started="2026-12-01 
         c.execute(text("INSERT INTO sessions (source_session, device_id, user_sub, vehicle_id, started_at, ended_at)"
                        " VALUES (:s, 'phone', :u, :v, :t, :t)"), {"s": source_session, "u": sub, "v": vehicle_id, "t": started})
         return c.execute(text("SELECT id FROM sessions WHERE source_session = :s"), {"s": source_session}).scalar()
+
+
+def recording(source_session, heard="now()", started="now() - interval '10 minutes'", sub="sub-owner", vehicle_id=None):
+    """A drive with no end yet, last heard from at `heard` (SQL)."""
+    drive(source_session, sub=sub, vehicle_id=vehicle_id)
+    with engine.begin() as c:
+        c.execute(text(f"UPDATE sessions SET ended_at = NULL, started_at = {started}, last_frame_received_at = {heard}"
+                       " WHERE source_session = :s"), {"s": source_session})
 
 
 def car(headers=OWNER, name="Car"):
@@ -160,6 +176,62 @@ def test_a_car_share_covers_its_drives_past_and_new_but_only_the_owners():
     assert not can_read("101", FRIEND) and can_read("101", OWNER)
 
 
+def test_a_drive_still_recording_is_readable_only_with_live_view(monkeypatch):
+    _, friend_id = sign_in("sub-owner", "sub-friend")
+    monkeypatch.setattr(settings, "timescale_database_url", URL)
+    car_id = car()
+    share_id = share(vehicle_id=car_id, grantee_ids=[friend_id]).json()[0]["id"]
+    recording("101", vehicle_id=car_id)
+    _route([(10.0, 20.0), (10.001, 20.0)])
+
+    def seen():
+        return [s["source_session"] for s in client.get("/api/app/sessions", params={"whose": "all"}, headers=FRIEND).json()]
+
+    assert not can_read("101", FRIEND) and seen() == []
+    assert client.get("/api/app/sessions/101/track", headers=FRIEND).status_code == 404
+    assert can_read("101", OWNER)
+
+    client.put(f"/api/app/shares/{share_id}", json={"include_live": True}, headers=OWNER)
+    assert can_read("101", FRIEND) and seen() == ["101"]
+    assert len(client.get("/api/app/sessions/101/track", headers=FRIEND).json()["rows"]) == 2
+
+    client.put(f"/api/app/shares/{share_id}", json={"include_live": False}, headers=OWNER)
+    assert not can_read("101", FRIEND)  # live view taken away in the middle of the drive
+    with engine.begin() as c:
+        c.execute(text("UPDATE sessions SET ended_at = now()"))
+    assert can_read("101", FRIEND) and seen() == ["101"]
+
+
+def test_a_shared_drive_that_is_still_recording_is_listed_as_waiting():
+    _, friend_id = sign_in("sub-owner", "sub-friend")
+    recording("101")
+    share_id = share(source_session="101", grantee_ids=[friend_id]).json()[0]["id"]
+
+    def waiting():
+        return [[s["waiting"] for s in client.get("/api/app/shares", headers=h).json()[k]]
+                for h, k in ((OWNER, "by_me"), (FRIEND, "with_me"))]
+
+    assert waiting() == [[True], [True]]
+    client.put(f"/api/app/shares/{share_id}", json={"include_live": True}, headers=OWNER)
+    assert waiting() == [[False], [False]] and can_read("101", FRIEND)
+
+
+@pytest.mark.parametrize(("heard", "started", "still"), [
+    ("now()", "now() - interval '2 hours'", True),
+    ("now() - interval '29 minutes'", "now() - interval '2 hours'", True),
+    ("now() - interval '31 minutes'", "now() - interval '2 hours'", False),  # the end never came
+    ("NULL", "now() - interval '1 minute'", True),  # started, no frame yet
+    ("now()", "NULL", True),  # frames, but the start never arrived
+    ("NULL", "NULL", False),
+])
+def test_the_sharing_rule_and_the_drives_state_agree_on_still_recording(heard, started, still):
+    _, friend_id = sign_in("sub-owner", "sub-friend")
+    recording("101", heard=heard, started=started)
+    share(source_session="101", grantee_ids=[friend_id])
+    assert client.get("/api/app/sessions/101", headers=OWNER).json()["state"] == ("open" if still else "unterminated")
+    assert can_read("101", FRIEND) is not still
+
+
 def test_whose_all_mixes_both_newest_first_and_the_car_filter_applies_to_shared_drives():
     _, friend_id = sign_in("sub-owner", "sub-friend")
     car_id = car()
@@ -251,6 +323,46 @@ def test_changing_a_share_sets_its_live_view_and_end():
     assert client.put("/api/app/shares/999", json={"include_live": True}, headers=OWNER).status_code == 404
 
 
+# ── signing in ──
+
+def test_shares_and_zones_survive_the_merge_of_a_sign_in_with_its_older_user(monkeypatch):
+    """A first sign-in without an email makes a placeholder user. Once authentik shares the
+    email, it is merged into the user an admin made with it, along with all it has."""
+    _, friend_id, quiet_id = sign_in("sub-owner", "sub-friend", "sub-noemail")
+    quiet = bearer("sub-noemail")
+    drive("101")
+    drive("102")
+    drive("201", sub="sub-noemail")
+    client.post("/api/app/zones", json=ZONE, headers=quiet)
+    quiet_car = car(quiet)
+    share(quiet, vehicle_id=quiet_car, grantee_ids=[friend_id])
+    share(quiet, source_session="201", grantee_ids=[friend_id])
+    share(source_session="101", grantee_ids=[quiet_id])
+    with engine.begin() as c:
+        older = c.execute(text("INSERT INTO users (name, email) VALUES ('Quiet Four', 'quiet@example.com') RETURNING id")).scalar()
+        c.execute(text("INSERT INTO devices (device_id, display_name, source, user_id) VALUES ('p1', 'p1', 'app', :u)"), {"u": quiet_id})
+        # what the older user could still have from an earlier sign-in: the same drive shared with
+        # them, and shares between the two; and one the owner removed from the placeholder
+        for who, whom, what, revoked in ((1, older, "101", False), (quiet_id, older, "201", False),
+                                         (older, quiet_id, "102", False), (1, quiet_id, "101", True)):
+            c.execute(text("INSERT INTO shares (owner_id, grantee_id, session_pk, revoked_at)"
+                           " SELECT :who, :whom, id, CASE WHEN :revoked THEN now() END FROM sessions WHERE source_session = :what"),
+                      {"who": who, "whom": whom, "what": what, "revoked": revoked})
+
+    monkeypatch.setitem(PEOPLE, "sub-noemail", {"name": "Quiet Four", "email": "quiet@example.com"})
+    assert client.get("/api/app/me", headers=quiet).json()["id"] == older
+    assert [z["name"] for z in client.get("/api/app/zones", headers=quiet).json()] == ["Home"]
+    assert [v["id"] for v in client.get("/api/app/vehicles", headers=quiet).json()] == [quiet_car]
+    assert [d["device_id"] for d in client.get("/api/app/devices", headers=quiet).json()] == ["p1"]
+    mine = client.get("/api/app/shares", headers=quiet).json()
+    assert sorted((s["kind"], s["grantee"]["id"]) for s in mine["by_me"]) == [("car", friend_id), ("drive", friend_id)]
+    assert [s["source_session"] for s in mine["with_me"]] == ["101"]
+    assert can_read("201", FRIEND) and can_read("101", quiet)
+    with engine.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM shares WHERE owner_id = grantee_id OR :u IN (owner_id, grantee_id)"),
+                         {"u": quiet_id}).scalar() == 0
+
+
 # ── people ──
 
 def test_people_search_finds_signed_in_people_by_name_or_real_email_never_yourself():
@@ -308,11 +420,53 @@ def _route(points):
                       {"i": i, "lat": lat, "lon": lon})
 
 
+def zone_of(lat=10.0, lon=20.0, radius_m=200.0, north=0.0, east=0.0):
+    return SimpleNamespace(lat=lat, lon=lon, radius_m=radius_m, shift_north_m=north, shift_east_m=east)
+
+
+@pytest.mark.parametrize("lat", [0.0, 45.0, -80.0])
+@pytest.mark.parametrize("radius_m", [100, 300, 2000])
+def test_the_hidden_area_covers_the_whole_circle_and_is_not_centred_on_the_pin(lat, radius_m):
+    off = []
+    for _ in range(200):
+        shift = new_shift(radius_m)
+        area = hidden_area(zone_of(lat=lat, radius_m=radius_m, north=shift["shift_north_m"], east=shift["shift_east_m"]))
+        away = distance_km((lat, 20.0), (area.lat, area.lon)) * 1000
+        assert away + radius_m <= area.radius_m + 1  # the drawn circle lies inside it (to the metre)
+        assert area.holds(lat, 20.0)
+        off.append(away)
+    assert area.radius_m == radius_m + slack_m(radius_m)
+    # spread over the whole slack, evenly by area: half of them beyond 0.71 of it
+    assert max(off) > 0.9 * slack_m(radius_m)
+    assert 60 < sum(a > 0.7071 * slack_m(radius_m) for a in off) < 140
+    assert slack_m(radius_m) == {100: 150, 300: 150, 2000: 1000}[radius_m]
+
+
+def test_a_zone_keeps_its_shift_when_moved_and_gets_a_new_one_with_a_new_size():
+    sign_in("sub-owner")
+    made = client.post("/api/app/zones", json=ZONE, headers=OWNER).json()
+    assert not any(k.startswith("shift") for k in made)
+
+    def shift():
+        with engine.connect() as c:
+            return tuple(c.execute(text("SELECT shift_north_m, shift_east_m FROM privacy_zones")).one())
+
+    first = shift()
+    assert first != (0.0, 0.0)
+    client.put(f"/api/app/zones/{made['id']}", json={**ZONE, "lat": 10.01, "name": "Moved"}, headers=OWNER)
+    assert shift() == first
+    client.put(f"/api/app/zones/{made['id']}", json={**ZONE, "radius_m": 1000}, headers=OWNER)
+    assert shift() != first
+
+
 def test_the_owners_zones_trim_what_others_see_and_never_the_owner(monkeypatch):
     _, friend_id = sign_in("sub-owner", "sub-friend")
     monkeypatch.setattr(settings, "timescale_database_url", URL)
-    # north along lon 20 through a 200 m zone at (10, 20): 0.0002° (~22 m) a second
-    _route([(9.996 + 0.0002 * i, 20.0) for i in range(41)])
+    # the 200 m zone at (10, 20) hides 350 m round a point 100 m north of it
+    monkeypatch.setattr(sharing, "new_shift", lambda radius_m: {"shift_north_m": 100.0, "shift_east_m": 0.0})
+    monkeypatch.setattr("app.api.app_sharing.new_shift", sharing.new_shift)
+    # north along lon 20 through it: 0.0002° (~22 m) a second
+    _route([(9.996 + 0.0002 * i, 20.0) for i in range(61)])
     pk = drive("101")
     metrics = {"distance_km": {"gps": 0.9}, "duration_s": 40,
                "corners": [{"lat": 10.0, "lon": 20.0005, "peak_lat_g": 0.3}, {"lat": 9.996, "lon": 20.0, "peak_lat_g": 0.2}],
@@ -325,10 +479,11 @@ def test_the_owners_zones_trim_what_others_see_and_never_the_owner(monkeypatch):
 
     own = client.get("/api/app/sessions/101/track", headers=OWNER).json()["rows"]
     seen = client.get("/api/app/sessions/101/track", headers=FRIEND).json()["rows"]
-    assert len(own) == 41
-    inside = [r[0] for r in own if distance_km((r[1], r[2]), (10.0, 20.0)) * 1000 <= 200]
-    assert len(inside) > 10
-    # exactly the points inside go: the cut is long enough that every client breaks the line there
+    assert len(own) == 61
+    inside = [r[0] for r in own if distance_km((r[1], r[2]), (10.0 + 100 / 111195.08, 20.0)) * 1000 <= 350]
+    drawn = [r[0] for r in own if distance_km((r[1], r[2]), (10.0, 20.0)) * 1000 <= 200]
+    assert set(drawn) < set(inside)
+    # exactly the points in the hidden area go: the cut is long enough that every client breaks the line there
     assert [r[0] for r in seen] == [r[0] for r in own if r[0] < min(inside) or r[0] > max(inside)]
     assert [b[0] - a[0] for a, b in pairwise(seen) if b[0] - a[0] > 1] == [len(inside) + 1.0]
 
@@ -342,11 +497,12 @@ def test_the_owners_zones_trim_what_others_see_and_never_the_owner(monkeypatch):
     # a zone change applies at once, past drives included
     zone_id = client.get("/api/app/zones", headers=OWNER).json()[0]["id"]
     client.delete(f"/api/app/zones/{zone_id}", headers=OWNER)
-    assert len(client.get("/api/app/sessions/101/track", headers=FRIEND).json()["rows"]) == 41
+    assert len(client.get("/api/app/sessions/101/track", headers=FRIEND).json()["rows"]) == 61
 
 
-def test_a_short_cut_is_widened_until_every_client_breaks_the_line():
-    zone = SimpleNamespace(lat=10.0, lon=20.0, radius_m=30)
+def test_a_short_cut_is_widened_until_every_client_breaks_the_line(monkeypatch):
+    monkeypatch.setattr(sharing, "MIN_SLACK_M", 0.0)  # a 20 m zone then hides 30 m, small enough to follow by hand
+    zone = zone_of(radius_m=20)
     cols = ["s", "lat", "lon"]
     # 22 m a second through a 30 m zone: three points inside, a 4 s gap if only they went
     rows = [[float(i), 9.999 + 0.0002 * i, 20.0] for i in range(11)]
@@ -360,7 +516,7 @@ def test_a_short_cut_is_widened_until_every_client_breaks_the_line():
     # a cut at either end isn't widened: nothing is drawn across it
     assert [r[0] for r in trim_track(cols, rows[4:], [zone])] == [7.0, 8.0, 9.0, 10.0]
     # two cuts that meet as they widen become one
-    zones = [zone, SimpleNamespace(lat=10.0012, lon=20.0, radius_m=30)]
+    zones = [zone, zone_of(lat=10.0012, radius_m=20)]
     rows = [[float(i), 9.999 + 0.0002 * i, 20.0] for i in range(21)]
     kept = [r[0] for r in trim_track(cols, rows, zones)]
     # inside: 4-6 and 10-12; the first widens to 2-8, the second then reaches back across it

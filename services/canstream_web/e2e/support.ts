@@ -37,10 +37,10 @@ interface Person { id: number; name: string; email: string | null }
 export interface MockShare {
   id: number; kind: 'drive' | 'car'; source_session: string | null; started_at: string | null; vehicle_id: number | null
   vehicle_name: string | null; owner: Person; grantee: Person; include_live: boolean; ends_at: string | null
-  created_at: string; active: boolean; hidden: boolean
+  created_at: string; active: boolean; hidden: boolean; waiting: boolean
 }
 interface Zone { id: number; name: string; lat: number; lon: number; radius_m: number; created_at: string; updated_at: string }
-interface Drive { source_session: string; started_at: string | null; vehicle_id: number | null; owner: Person | null; shared_with: Person[] }
+interface Drive { source_session: string; state: string; started_at: string | null; vehicle_id: number | null; owner: Person | null; shared_with: Person[] }
 
 /** What the mocked API holds for one test: it changes as the page saves, as the registry would. */
 export interface ApiState {
@@ -157,6 +157,7 @@ export async function recordedApi(page: Page): Promise<ApiState> {
         vehicle_name: drive ? (state.cars.find((c) => c.id === drive.vehicle_id)?.name ?? null) : car!.name,
         owner: me, grantee: state.people.find((x) => x.id === gid)!, include_live: body.include_live,
         ends_at: body.ends_at, created_at: now, active: true, hidden: false,
+        waiting: drive?.state === 'open' && !body.include_live,
       }))
       state.shares.by_me = [...made, ...state.shares.by_me]
       return json(route, 201, made)
@@ -177,7 +178,8 @@ export async function recordedApi(page: Page): Promise<ApiState> {
         state.shares.by_me = state.shares.by_me.filter((x) => x.id !== sid)
         return route.fulfill({ status: 204 })
       }
-      Object.assign(s, { include_live: body.include_live, ends_at: body.ends_at, active: true })
+      const recording = drives().some((d) => d.source_session === s.source_session && d.state === 'open')
+      Object.assign(s, { include_live: body.include_live, ends_at: body.ends_at, active: true, waiting: recording && !body.include_live })
       return json(route, 200, s)
     }
     if (p === '/zones' && method === 'POST') {

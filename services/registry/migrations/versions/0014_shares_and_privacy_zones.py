@@ -52,6 +52,8 @@ def upgrade() -> None:
         sa.Column("lat", sa.Float(), nullable=False),
         sa.Column("lon", sa.Float(), nullable=False),
         sa.Column("radius_m", sa.Float(), nullable=False),
+        sa.Column("shift_north_m", sa.Float(), nullable=False),
+        sa.Column("shift_east_m", sa.Float(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.CheckConstraint("radius_m > 0", name="ck_privacy_zones_radius"),

@@ -240,7 +240,9 @@ class Share(Base):
 
 class PrivacyZone(Base):
     """A circle its owner keeps to themselves (migration 0014): every view of their drives but
-    their own leaves out the route, the per-second values and the located moments inside it."""
+    their own leaves out the route, the per-second values and the located moments inside it.
+    What is left out is a larger circle that covers it, off-centre by the zone's shift
+    (app/services/sharing.py, hidden_area)."""
 
     __tablename__ = "privacy_zones"
     __table_args__ = (CheckConstraint("radius_m > 0", name="ck_privacy_zones_radius"),)
@@ -251,5 +253,7 @@ class PrivacyZone(Base):
     lat: Mapped[float] = mapped_column(Float, nullable=False)
     lon: Mapped[float] = mapped_column(Float, nullable=False)
     radius_m: Mapped[float] = mapped_column(Float, nullable=False)
+    shift_north_m: Mapped[float] = mapped_column(Float, nullable=False)
+    shift_east_m: Mapped[float] = mapped_column(Float, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

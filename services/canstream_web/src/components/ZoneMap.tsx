@@ -1,7 +1,7 @@
 import L from 'leaflet'
 import { useEffect, useRef } from 'react'
 
-import type { Zone, ZoneIn } from '../api/client'
+import type { Zone } from '../api/client'
 import * as C from '../lib/palette'
 import { addOsmTiles } from '../lib/tiles'
 
@@ -10,20 +10,30 @@ export type LatLon = [number, number]
 /** The whole world, when there is nothing of the user's to look at yet. */
 const WORLD: { center: LatLon; zoom: number } = { center: [20, 0], zoom: 2 }
 const START_ZOOM = 15
+/** From further out than this a click or the map's middle is too rough to be a place. */
+const PLACE_ZOOM = 12
+
+/** A point as the API takes it: the map repeats sideways, and so do its longitudes. */
+const latLon = (p: L.LatLng): LatLon => {
+  const { lat, lng } = p.wrap()
+  return [lat, lng]
+}
 
 /**
- * Privacy zones on OpenStreetMap tiles. Saved zones are circles (a click picks one to edit); the
- * zone being edited has a pin to drag, and a click on the map moves it there. The first view fits
- * the zones, or failing that `start` (where the user's latest drive began), or shows the world.
- * `onView` follows the map's centre, so a new zone can start where the user is looking.
+ * Privacy zones on OpenStreetMap tiles. Saved zones are circles (a click picks one to edit). While
+ * a zone is being edited a click anywhere puts its pin there, or from far out zooms in first, and
+ * the pin can be dragged. The first view fits the zones, or failing that `start` (where the user's
+ * latest drive began), or shows the world. `onView` gives the map's middle, so a new zone can start
+ * where the user is looking: null while the map is too far out to mean a place.
  */
 export function ZoneMap(props: {
   zones: Zone[]
-  editing: Pick<ZoneIn, 'lat' | 'lon' | 'radius_m'> | null
+  /** the zone being edited; `at` is null until its pin is placed */
+  editing: { at: LatLon | null; radius_m: number } | null
   start: LatLon | null
   onMove: (to: LatLon) => void
   onPick: (zone: Zone) => void
-  onView: (center: LatLon) => void
+  onView: (center: LatLon | null) => void
 }) {
   const { zones, editing, start } = props
   const el = useRef<HTMLDivElement>(null)
@@ -34,20 +44,22 @@ export function ZoneMap(props: {
   const cb = useRef(props)
   cb.current = props
 
+  /** A click while a zone is being edited, on the map or on another zone's circle. */
+  const place = (p: L.LatLng) => {
+    const m = map.current!
+    if (m.getZoom() < PLACE_ZOOM) m.setView(latLon(p), Math.min(m.getZoom() + 5, START_ZOOM))
+    else cb.current.onMove(latLon(p))
+  }
+
   useEffect(() => {
-    const m = L.map(el.current!, { zoomSnap: 0.5 }).setView(WORLD.center, WORLD.zoom)
+    const m = L.map(el.current!, { zoomSnap: 0.5, worldCopyJump: true }).setView(WORLD.center, WORLD.zoom)
     addOsmTiles(m)
     saved.current = L.layerGroup().addTo(m)
-    m.on('click', (e: L.LeafletMouseEvent) => {
-      if (pin.current) cb.current.onMove([e.latlng.lat, e.latlng.lng])
-    })
-    const viewed = () => {
-      const c = m.getCenter()
-      cb.current.onView([c.lat, c.lng])
-    }
-    m.on('moveend', viewed)
-    viewed()
     map.current = m
+    m.on('click', (e: L.LeafletMouseEvent) => {
+      if (cb.current.editing) place(e.latlng)
+    })
+    m.on('moveend', () => cb.current.onView(m.getZoom() < PLACE_ZOOM ? null : latLon(m.getCenter())))
     return () => {
       m.remove()
       map.current = null
@@ -66,7 +78,8 @@ export function ZoneMap(props: {
         .bindTooltip(z.name)
         .on('click', (e) => {
           L.DomEvent.stopPropagation(e)
-          cb.current.onPick(z)
+          if (cb.current.editing) place(e.latlng)
+          else cb.current.onPick(z)
         })
         .addTo(layer)
     }
@@ -76,7 +89,7 @@ export function ZoneMap(props: {
         .reduce((all, b) => all.extend(b))
       m.fitBounds(bounds, { padding: [24, 24], maxZoom: 16 })
       placed.current = true
-    } else if (start) {
+    } else if (start && !pin.current) {
       m.setView(start, START_ZOOM)
       placed.current = true
     }
@@ -85,13 +98,13 @@ export function ZoneMap(props: {
   // the zone being edited: a pin to drag and its circle
   useEffect(() => {
     const m = map.current!
-    if (!editing) {
+    if (!editing?.at) {
       pin.current?.marker.remove()
       pin.current?.circle.remove()
       pin.current = null
       return
     }
-    const at = L.latLng(editing.lat, editing.lon)
+    const at = L.latLng(editing.at)
     if (!pin.current) {
       const marker = L.marker(at, {
         draggable: true, keyboard: true, title: 'Drag to move the zone',
@@ -99,18 +112,17 @@ export function ZoneMap(props: {
       }).addTo(m)
       marker.on('drag', () => pin.current?.circle.setLatLng(marker.getLatLng()))
       marker.on('dragend', () => {
-        const p = marker.getLatLng()
-        cb.current.onMove([p.lat, p.lng])
+        cb.current.onMove(latLon(marker.getLatLng()))
       })
       const circle = L.circle(at, { radius: editing.radius_m, color: C.WARN, weight: 2, dashArray: '6 4', fillOpacity: 0.2, interactive: false })
         .addTo(m)
       pin.current = { marker, circle }
-      if (!m.getBounds().contains(at)) m.panTo(at)
     } else {
       pin.current.marker.setLatLng(at)
       pin.current.circle.setLatLng(at)
       pin.current.circle.setRadius(editing.radius_m)
     }
+    if (!m.getBounds().contains(at)) m.panTo(at)
   }, [editing])
 
   return <div ref={el} className="map zone-map" role="application" aria-label="Privacy zones map" />
