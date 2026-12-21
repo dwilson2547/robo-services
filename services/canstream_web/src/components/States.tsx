@@ -1,11 +1,16 @@
 import type { ReactNode } from 'react'
 
-export function Loading({ what }: { what: string }) {
+/** Something underway, in its own words. */
+export function Waiting({ children }: { children: ReactNode }) {
   return (
     <div className="state" role="status">
-      <span className="spinner" aria-hidden="true" /> Loading {what}…
+      <span className="spinner" aria-hidden="true" /> {children}
     </div>
   )
+}
+
+export function Loading({ what }: { what: string }) {
+  return <Waiting>Loading {what}…</Waiting>
 }
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {

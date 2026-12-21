@@ -31,6 +31,22 @@ async function get(p) {
   return r.json()
 }
 
+/** The first message of a drive's live stream: the drive so far. */
+async function liveStart(id) {
+  const stop = new AbortController()
+  const r = await fetch(`${FRONT}/api/app/sessions/${id}/live`, { headers: { Authorization: `Bearer ${bearer}` }, signal: stop.signal })
+  if (!r.ok) throw new Error(`live ${id}: ${r.status}`)
+  let text = ''
+  for await (const chunk of r.body.pipeThrough(new TextDecoderStream())) {
+    text += chunk
+    if (text.includes('\n\n')) break
+  }
+  stop.abort()
+  const [event, data] = text.split('\n\n')[0].split('\n')
+  if (event !== 'event: start') throw new Error(`live ${id} began with ${event}`)
+  return JSON.parse(data.slice('data: '.length))
+}
+
 const fixtures = {
   me: await get('/me'),
   vehicles: await get('/vehicles'),
@@ -55,6 +71,8 @@ const fixtures = {
   'session-stack-shared': await get('/sessions/stack-shared'),
   'summary-stack-shared': await get('/sessions/stack-shared/summary'),
   'track-stack-shared': await get('/sessions/stack-shared/track'),
+  // plan step 4: a drive being recorded, as its live stream begins
+  'live-stack-rec': await liveStart('stack-rec'),
 }
 if (fixtures.sessions.length !== 4) throw new Error(`expected the 4 seeded drives, got ${fixtures.sessions.length}: re-seed first`)
 if (fixtures.shares.by_me.length !== 1 || fixtures.shares.with_me.length !== 1) throw new Error('expected the seeded shares: re-seed first')

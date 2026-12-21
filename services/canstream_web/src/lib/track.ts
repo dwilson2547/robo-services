@@ -4,10 +4,9 @@
 
 import { KM_PER_MI, type Units, pressure } from './units'
 
-export interface Point {
+/** One second's readings, wherever it was. */
+export interface Readings {
   s: number
-  lat: number
-  lon: number
   kph: number | null
   rpm: number | null
   throttlePct: number | null
@@ -23,10 +22,19 @@ export interface Point {
   rough: number | null
 }
 
+/** A second with a GPS fix: a point of the route. */
+export interface Point extends Readings {
+  lat: number
+  lon: number
+}
+
+/** One second as the API sends it: its values, in the order of the answer's `columns`. */
+export type Row = (number | boolean | string | null)[]
+
 export interface TrackResponse {
   source_session: string
   columns: string[]
-  rows: (number | boolean | string | null)[][]
+  rows: Row[]
 }
 
 export interface Band {
@@ -92,12 +100,12 @@ function inBands(v: number, bands: Bands): Band {
   return (bands.find(([upper]) => v < upper) ?? bands[bands.length - 1])[1]
 }
 
-export function totalG(p: Point): number | null {
+export function totalG(p: Readings): number | null {
   return p.lonG === null && p.latG === null ? null : Math.hypot(p.lonG ?? 0, p.latG ?? 0)
 }
 
 /** P/R/N from the selector; in Drive (or with no selector) the gear number. */
-function gearBand(p: Point): Band | null {
+function gearBand(p: Readings): Band | null {
   let label: string
   if (p.prndl !== null && p.prndl !== 'D') label = p.prndl
   else if (p.gear !== null && p.gear >= 1 && p.gear <= 10) label = String(Math.trunc(p.gear))
@@ -118,7 +126,7 @@ export const COLOR_BY: { id: ColorBy; label: string }[] = [
 ]
 
 /** The band a point falls in, or null where the vehicle gives no value. */
-export function band(by: ColorBy, p: Point, u: Units): Band | null {
+export function band(by: ColorBy, p: Readings, u: Units): Band | null {
   switch (by) {
     case 'speed': return p.kph === null ? null : inBands(p.kph, speedBands(u))
     case 'throttle': return p.throttlePct === null ? null : inBands(p.throttlePct, THROTTLE_BANDS)
@@ -204,33 +212,49 @@ export function runs(points: Point[], by: ColorBy, u: Units): Run[] {
   return out
 }
 
-export function parseTrack(t: TrackResponse): Point[] {
-  const at = (name: string) => t.columns.indexOf(name)
-  const idx = {
-    s: at('s'), lat: at('lat'), lon: at('lon'), kph: at('speed_kph'), rpm: at('rpm'), throttle: at('throttle_pct'),
-    brakeOn: at('brake_on'), gear: at('gear'), prndl: at('prndl'), brakeKpa: at('brake_kpa'), lonG: at('lon_g'),
-    latG: at('lat_g'), road: at('road'), rough: at('rough'),
+/** Reads one named value of a row: null when it isn't a number, or the answer has no such column. */
+export function numbers(columns: string[], name: string): (r: Row) => number | null {
+  const i = columns.indexOf(name)
+  return (r) => (i < 0 || typeof r[i] !== 'number' ? null : r[i])
+}
+
+/** Reads a row's readings by the answer's `columns`; null for a row without its time. */
+export function readings(columns: string[]): (r: Row) => Readings | null {
+  const of = (name: string) => numbers(columns, name)
+  const [s, kph, rpm, throttle, gear, brakeKpa, lonG, latG, road, rough] = [
+    of('s'), of('speed_kph'), of('rpm'), of('throttle_pct'), of('gear'), of('brake_kpa'), of('lon_g'), of('lat_g'),
+    of('road'), of('rough')]
+  const [brakeOn, prndl] = [columns.indexOf('brake_on'), columns.indexOf('prndl')]
+  return (r) => {
+    const at = s(r)
+    if (at === null) return null
+    const on = r[brakeOn]
+    const selector = r[prndl]
+    const level = road(r)
+    return {
+      s: at, kph: kph(r), rpm: rpm(r), throttlePct: throttle(r),
+      brakeOn: typeof on === 'boolean' ? on : null,
+      gear: gear(r),
+      prndl: typeof selector === 'string' ? selector : null,
+      brakeKpa: brakeKpa(r), lonG: lonG(r), latG: latG(r),
+      road: level !== null && Number.isInteger(level) && level >= 1 && level <= ROAD_BANDS.length ? level : null,
+      rough: rough(r),
+    }
   }
-  const num = (r: unknown[], i: number): number | null => (i < 0 || typeof r[i] !== 'number' ? null : (r[i] as number))
-  return t.rows
-    .filter((r) => num(r, idx.s) !== null && num(r, idx.lat) !== null && num(r, idx.lon) !== null)
-    .map((r) => {
-      const road = num(r, idx.road)
-      return {
-        s: num(r, idx.s)!, lat: num(r, idx.lat)!, lon: num(r, idx.lon)!,
-        kph: num(r, idx.kph), rpm: num(r, idx.rpm), throttlePct: num(r, idx.throttle),
-        brakeOn: idx.brakeOn >= 0 && typeof r[idx.brakeOn] === 'boolean' ? (r[idx.brakeOn] as boolean) : null,
-        gear: num(r, idx.gear),
-        prndl: idx.prndl >= 0 && typeof r[idx.prndl] === 'string' ? (r[idx.prndl] as string) : null,
-        brakeKpa: num(r, idx.brakeKpa), lonG: num(r, idx.lonG), latG: num(r, idx.latG),
-        road: road !== null && Number.isInteger(road) && road >= 1 && road <= ROAD_BANDS.length ? road : null,
-        rough: num(r, idx.rough),
-      }
-    })
+}
+
+export function parseTrack(t: TrackResponse): Point[] {
+  const read = readings(t.columns)
+  const [lat, lon] = [numbers(t.columns, 'lat'), numbers(t.columns, 'lon')]
+  return t.rows.flatMap((r) => {
+    const second = read(r)
+    const [y, x] = [lat(r), lon(r)]
+    return second === null || y === null || x === null ? [] : [{ ...second, lat: y, lon: x }]
+  })
 }
 
 /** The point nearest drive time s (points in time order), or null with none. */
-export function pointAt(points: Point[], s: number): Point | null {
+export function pointAt<T extends Readings>(points: T[], s: number): T | null {
   if (points.length === 0) return null
   let lo = 0
   let hi = points.length - 1
@@ -245,14 +269,14 @@ export function pointAt(points: Point[], s: number): Point | null {
 }
 
 /** The g-g plot's reach: the largest g on it rounded up to a quarter, at least half a g. */
-export function gScale(points: Point[]): number {
+export function gScale(points: Readings[]): number {
   const peak = points.reduce(
     (m, p) => (p.lonG !== null && p.latG !== null ? Math.max(m, Math.abs(p.lonG), Math.abs(p.latG)) : m), 0)
   return Math.max(0.5, Math.ceil(peak / 0.25 - 1e-9) * 0.25)
 }
 
 /** "slowing 0.31 g · turning right 0.22 g" for the cursor; null without g. */
-export function gText(p: Point): string | null {
+export function gText(p: Readings): string | null {
   const fmt = (x: number) => `${Math.abs(x).toFixed(2)} g`
   const parts = [
     p.lonG === null ? null : p.lonG < 0 ? `slowing ${fmt(p.lonG)}` : `speeding up ${fmt(p.lonG)}`,
@@ -262,7 +286,7 @@ export function gText(p: Point): string | null {
 }
 
 /** "braking 14.7 psi (light)" for the cursor; from the on/off flag where there is no pressure. */
-export function brakeText(p: Point, u: Units): string | null {
+export function brakeText(p: Readings, u: Units): string | null {
   const b = band('brake', p, u)
   if (!b) return null
   if (p.brakeKpa === null) return p.brakeOn ? 'braking' : 'brake off'
@@ -270,7 +294,7 @@ export function brakeText(p: Point, u: Units): string | null {
 }
 
 /** "Road 4 of 5 · Rough" for the cursor; null where the second isn't rated. */
-export function roadText(p: Point): string | null {
+export function roadText(p: Readings): string | null {
   if (p.road === null) return null
   return `Road ${p.road} of ${ROAD_BANDS.length} · ${ROAD_BANDS[p.road - 1].label}`
 }

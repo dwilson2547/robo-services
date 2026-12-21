@@ -10,5 +10,7 @@
  "vehicle_name": "Test car",
  "summary": null,
  "owner": null,
- "shared_with": []
+ "shared_with": [],
+ "last_heard_at": null,
+ "watching": []
 }

@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { NavLink, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 
 import { type Me, getMe, setSignedOutHandler } from './api/client'
+import { RecordingContext, useRecordingWatch } from './api/useRecording'
 import { useResource } from './api/useResource'
 import {
   SignInFailed, isSignedIn, onSignInChange, secondsSinceSignIn, signIn, signOut, completeSignIn,
@@ -103,15 +104,25 @@ function SignedInShell({ onSignedOut }: { onSignedOut: () => void }) {
   }
   return (
     <ViewerContext.Provider value={{ me: me.data, units, setUnits, signOut: signOutHere }}>
-      <TopBar me={me.data} onSignOut={signOutHere} />
-      <main>
-        <Outlet />
-      </main>
+      <SignedInPages me={me.data} onSignOut={signOutHere} />
     </ViewerContext.Provider>
   )
 }
 
-function TopBar({ me, onSignOut }: { me: Me; onSignOut: () => Promise<void> }) {
+/** The top bar and the page under it, both told of the drives being recorded. */
+function SignedInPages({ me, onSignOut }: { me: Me; onSignOut: () => Promise<void> }) {
+  const recording = useRecordingWatch()
+  return (
+    <RecordingContext.Provider value={recording}>
+      <TopBar me={me} isLive={recording.drives.length > 0} onSignOut={onSignOut} />
+      <main>
+        <Outlet />
+      </main>
+    </RecordingContext.Provider>
+  )
+}
+
+function TopBar({ me, isLive, onSignOut }: { me: Me; isLive: boolean; onSignOut: () => Promise<void> }) {
   const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
   const menu = useRef<HTMLDivElement>(null)
@@ -128,7 +139,7 @@ function TopBar({ me, onSignOut }: { me: Me; onSignOut: () => Promise<void> }) {
       <NavLink to="/" className="brand">CAN<span>Stream</span></NavLink>
       <nav className="nav" aria-label="Main">
         <NavLink to="/" end className={({ isActive }) => (isActive || pathname.startsWith('/drives/') ? 'active' : '')}>
-          Drives
+          Drives{isLive && <span className="live-dot" role="img" aria-label="live now" title="A drive is live" />}
         </NavLink>
         <NavLink to="/cars">Cars</NavLink>
         <NavLink to="/tracks">Tracks</NavLink>

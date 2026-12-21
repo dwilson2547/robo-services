@@ -22,11 +22,12 @@ const SEARCH_DELAY_MS = 250
 
 /**
  * Share a drive, or every drive of its car, with people who have signed in: pick them, choose
- * live view and when it ends, see who has access and remove them. View only. `onChanged` runs
- * after every share or removal, so the page behind can show who has access.
+ * live view (`live`: ticked from the start) and when it ends, see who has access and remove them.
+ * View only. `onChanged` runs after every share or removal, so the page behind can show who has access.
  */
-export function ShareDialog({ target, onClose, onChanged }: {
+export function ShareDialog({ target, live = false, onClose, onChanged }: {
   target: ShareTarget
+  live?: boolean
   onClose: () => void
   onChanged: () => void
 }) {
@@ -35,7 +36,7 @@ export function ShareDialog({ target, onClose, onChanged }: {
   const zones = useResource(listZones, [])
   const [what, setWhat] = useState<'drive' | 'car'>(target.kind)
   const [picks, setPicks] = useState<Person[]>([])
-  const [includeLive, setIncludeLive] = useState(false)
+  const [includeLive, setIncludeLive] = useState(live)
   const [ends, setEnds] = useState<Ends>('never')
   const [day, setDay] = useState('')
   const [busy, setBusy] = useState(false)

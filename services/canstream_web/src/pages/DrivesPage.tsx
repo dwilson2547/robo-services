@@ -3,9 +3,11 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 
 import { useViewer } from '../App'
 import { ApiError, type AppSession, type Whose, listSessions, listShares, listVehicles } from '../api/client'
+import { useRecording } from '../api/useRecording'
 import { useResource } from '../api/useResource'
 import { SignedOut } from '../auth/session'
 import { Combobox, type Option } from '../components/Combobox'
+import { LiveNow } from '../components/LiveNow'
 import { RoadBar } from '../components/RoadBar'
 import { Empty, ErrorState, Loading } from '../components/States'
 import { Toast } from '../components/Toast'
@@ -66,6 +68,20 @@ export function DrivesPage() {
     )
   }, [car, whose, attempt])
 
+  // a drive has started or ended while the list is up: the newest ones again, in place
+  const { drives: live } = useRecording()
+  const liveIds = live.map((d) => d.source_session).sort().join()
+  const listedWith = useRef(liveIds)
+  useEffect(() => {
+    if (listedWith.current === liveIds) return
+    listedWith.current = liveIds
+    const gen = listGen.current
+    listSessions({ limit: PAGE, offset: 0, vehicleId: car, whose }).then(
+      (rows) => setList((l) => l.status === 'ready' && listGen.current === gen ? { ...l, rows: withNewest(l.rows, rows) } : l),
+      () => {},  // the list on screen stays as it was
+    )
+  }, [liveIds, car, whose])
+
   const loadMore = useCallback(() => {
     if (list.status !== 'ready') return
     const gen = listGen.current
@@ -98,6 +114,7 @@ export function DrivesPage() {
 
   return (
     <>
+      <LiveNow />
       <div className="page-head">
         <h1>Drives</h1>
         <div className="filters">
@@ -173,6 +190,13 @@ export function DrivesPage() {
       {toast && <Toast message={toast} onDone={() => setToast(null)} />}
     </>
   )
+}
+
+/** The list with its newest drives as they are now; the older ones stay. */
+function withNewest(list: AppSession[], newest: AppSession[]): AppSession[] {
+  const key = (d: AppSession) => `${d.device_id}/${d.source_session}`
+  const fresh = new Set(newest.map(key))
+  return [...newest, ...list.filter((d) => !fresh.has(key(d)))]
 }
 
 function DriveRow({ d, units, whose }: { d: AppSession; units: U.Units; whose: Whose }) {

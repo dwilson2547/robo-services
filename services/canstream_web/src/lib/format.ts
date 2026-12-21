@@ -20,6 +20,11 @@ export function dateTimeText(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { ...DAY, hour: 'numeric', minute: '2-digit' })
 }
 
+/** "6:20 PM" in the viewer's time zone. */
+export function timeText(iso: string): string {
+  return new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+}
+
 /** The data-state pill of a drive: its words and tone. */
 export function stateLabel(state: SessionState, pct: number | null): { text: string; tone: 'good' | 'warn' | 'live' } {
   switch (state) {

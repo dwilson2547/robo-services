@@ -1,6 +1,6 @@
 // How shares and privacy zones read on screen, and the choices the Share dialog turns into a share.
 
-import type { Person, Share } from '../api/client'
+import type { AppSession, Person, Share } from '../api/client'
 import { dateText, dateTimeText, driveTitle } from './format'
 import { KM_PER_MI, type Units } from './units'
 
@@ -13,6 +13,18 @@ export function audience(people: Person[]): string {
 /** "Sam K.'s Miata": a car someone shared with you. */
 export function theirCar(owner: Person, carName: string): string {
   return `${owner.name}'s ${carName}`
+}
+
+/** Whose drive is live: "Your Impala", "Sam K.'s Miata", or "Your drive" without a car. */
+export function liveName(s: Pick<AppSession, 'owner' | 'vehicle_name'>): string {
+  const what = s.vehicle_name ?? 'drive'
+  return s.owner ? theirCar(s.owner, what) : `Your ${what}`
+}
+
+/** "Sam K.", "Sam K. and Kim", "Sam K., Kim and Lee". */
+export function names(people: string[]): string {
+  if (people.length < 2) return people.join('')
+  return `${people.slice(0, -1).join(', ')} and ${people[people.length - 1]}`
 }
 
 /** "drive of Tue, Dec 1, 2026, 6:00 PM", or "drive s1" for one whose start never arrived. */
@@ -34,8 +46,8 @@ export function endsText(s: Pick<Share, 'ends_at' | 'active'>): string {
   return s.active ? dateTimeText(s.ends_at) : `Ended ${dateText(s.ends_at)}`
 }
 
-/** What letting someone watch means today, and what they get without it. */
-export const LIVE_HELP = 'They can open a drive while it is still recording. Without this it opens for them once it is over.'
+/** What letting someone watch means, and what they get without it. */
+export const LIVE_HELP = 'They can follow a drive live while it is recorded. Without this it opens for them once it is over.'
 
 export type Ends = 'never' | '24h' | '7d' | 'date'
 

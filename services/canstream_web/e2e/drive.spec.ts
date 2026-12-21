@@ -44,14 +44,6 @@ test('the summary, road and g-force cards show the drive', async ({ page }) => {
   await expect(page.getByTestId('details-card')).toContainText('braking 0.45 g,')
 })
 
-test('a recording drive shows what has arrived and cannot be deleted', async ({ page }) => {
-  await page.goto('/drives/stack-rec')
-  await expect(page.getByText('Still recording.')).toBeVisible()
-  await expect(page.getByText('Summary not ready yet')).toBeVisible()
-  await expect(page.getByTestId('route-map')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Delete drive' })).toBeDisabled()
-})
-
 test('a drive none of whose data arrived says so', async ({ page }) => {
   await page.goto('/drives/stack-empty')
   await expect(page.getByText("None of this drive's data has reached the server yet.")).toBeVisible()

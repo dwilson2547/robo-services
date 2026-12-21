@@ -3,7 +3,7 @@
   "source_session": "stack-rec",
   "device_id": "stack-phone",
   "mode": "trip",
-  "started_at": "2026-12-21T04:10:17Z",
+  "started_at": "2026-12-21T05:29:57Z",
   "ended_at": null,
   "state": "open",
   "completeness_pct": null,
@@ -11,7 +11,9 @@
   "vehicle_name": "Test car",
   "summary": null,
   "owner": null,
-  "shared_with": []
+  "shared_with": [],
+  "last_heard_at": "2026-12-21T05:31:29Z",
+  "watching": []
  },
  {
   "source_session": "stack-a",
@@ -47,7 +49,9 @@
     "name": "Other Driver",
     "email": "other@example.com"
    }
-  ]
+  ],
+  "last_heard_at": "2026-12-01T18:05:00Z",
+  "watching": []
  },
  {
   "source_session": "stack-empty",
@@ -61,7 +65,9 @@
   "vehicle_name": "Test car",
   "summary": null,
   "owner": null,
-  "shared_with": []
+  "shared_with": [],
+  "last_heard_at": null,
+  "watching": []
  },
  {
   "source_session": "stack-shared",
@@ -95,6 +101,8 @@
    "name": "Other Driver",
    "email": "other@example.com"
   },
-  "shared_with": []
+  "shared_with": [],
+  "last_heard_at": "2026-11-20T10:01:22Z",
+  "watching": []
  }
 ]

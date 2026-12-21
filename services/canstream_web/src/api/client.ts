@@ -37,7 +37,8 @@ export function setSignedOutHandler(handler: () => void): void {
 
 const UNREACHABLE = "Can't reach the server. Check the connection and try again."
 
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+/** One call with the user's sign-in; throws an ApiError unless the server took it. */
+export async function request(path: string, init: RequestInit = {}): Promise<Response> {
   const call = async (token: string) =>
     fetch(`/api/app${path}`, { ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` } })
   let res: Response
@@ -71,6 +72,11 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(res.status,
       detail || (res.status >= 500 ? `The server answered ${res.status}. Try again shortly.` : `Request failed (${res.status})`), fields)
   }
+  return res
+}
+
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await request(path, init)
   if (res.status === 204) return undefined as T
   return (await res.json()) as T
 }
@@ -121,6 +127,10 @@ export interface AppSession {
   owner: Person | null
   /** on your own drives: who an active share lets see it */
   shared_with: Person[]
+  /** when its phone last sent something; null before anything arrived */
+  last_heard_at: string | null
+  /** on your own drives: who else has the live view open right now, by name */
+  watching: string[]
 }
 
 /** Your drives, the ones shared with you, or both. */
@@ -191,14 +201,17 @@ const enc = encodeURIComponent
 
 export const getMe = () => api<Me>('/me')
 export const listVehicles = () => api<Vehicle[]>('/vehicles')
-export function listSessions(opts: { limit: number; offset: number; vehicleId?: number | null; whose?: Whose }) {
+export function listSessions(opts: { limit: number; offset: number; vehicleId?: number | null; whose?: Whose; recording?: boolean }) {
   const q = new URLSearchParams({ limit: String(opts.limit), offset: String(opts.offset), whose: opts.whose ?? 'mine' })
   if (opts.vehicleId != null) q.set('vehicle_id', String(opts.vehicleId))
+  if (opts.recording) q.set('recording', 'true')
   return api<AppSession[]>(`/sessions?${q}`)
 }
 export const getSession = (id: string) => api<AppSession>(`/sessions/${enc(id)}`)
 export const getSummary = (id: string) => api<SummaryResponse>(`/sessions/${enc(id)}/summary`)
 export const getTrack = (id: string) => api<TrackResponse>(`/sessions/${enc(id)}/track`)
+/** The drive as it is recorded, as server-sent events (lib/live.ts reads them). */
+export const openLive = (id: string, signal: AbortSignal) => request(`/sessions/${enc(id)}/live`, { signal, cache: 'no-store' })
 export const deleteSession = (id: string) => api<void>(`/sessions/${enc(id)}`, { method: 'DELETE' })
 
 const send = (method: string, body: unknown): RequestInit =>

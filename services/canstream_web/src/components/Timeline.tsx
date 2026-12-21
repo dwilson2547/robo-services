@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useMemo, type KeyboardEvent, type PointerEvent } from 'react'
 
+import { linePath, useWidth } from '../lib/chart'
 import { type Moment, momentColor } from '../lib/moments'
 import * as C from '../lib/palette'
 import { MAX_GAP_S, NO_VALUE, type Point, ROAD_BANDS } from '../lib/track'
@@ -50,22 +51,6 @@ function niceStep(totalS: number): number {
   return [10, 30, 60, 120, 300, 600, 900, 1800, 3600].find((s) => s >= target) ?? 7200
 }
 
-function linePath(points: Point[], value: (p: Point) => number | null, x: (s: number) => number, y: (v: number) => number) {
-  let d = ''
-  let prev: Point | null = null
-  for (const p of points) {
-    const v = value(p)
-    if (v === null) {
-      prev = null
-      continue
-    }
-    const joined = prev !== null && p.s - prev.s <= MAX_GAP_S
-    d += `${joined ? 'L' : 'M'}${x(p.s).toFixed(1)},${y(v).toFixed(1)}`
-    prev = p
-  }
-  return d
-}
-
 /**
  * The drive over time as small multiples (speed, the road, cornering and braking g), one axis of
  * drive time and one cursor shared with the map. Hover or drag moves the cursor; with focus, the
@@ -80,15 +65,7 @@ export function Timeline(props: {
   onCursor: (s: number) => void
 }) {
   const { points, units } = props
-  const box = useRef<HTMLDivElement>(null)
-  const [width, setWidth] = useState(900)
-  useEffect(() => {
-    const el = box.current
-    if (!el) return
-    const ro = new ResizeObserver(([entry]) => setWidth(Math.max(320, Math.round(entry.contentRect.width))))
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
+  const [box, width] = useWidth(320)
 
   const endS = points.length ? points[points.length - 1].s : 0
   const rows = useMemo<Row[]>(() => {

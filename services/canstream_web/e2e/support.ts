@@ -40,7 +40,10 @@ export interface MockShare {
   created_at: string; active: boolean; hidden: boolean; waiting: boolean
 }
 interface Zone { id: number; name: string; lat: number; lon: number; radius_m: number; created_at: string; updated_at: string }
-interface Drive { source_session: string; state: string; started_at: string | null; vehicle_id: number | null; owner: Person | null; shared_with: Person[] }
+interface Drive {
+  source_session: string; state: string; started_at: string | null; ended_at: string | null; vehicle_id: number | null
+  owner: Person | null; shared_with: Person[]; last_heard_at: string | null; watching: string[]
+}
 
 /** What the mocked API holds for one test: it changes as the page saves, as the registry would. */
 export interface ApiState {
@@ -51,6 +54,8 @@ export interface ApiState {
   zones: Zone[]
   /** who /people finds, whatever the query (two letters or more) */
   people: Person[]
+  /** what a test changes about recorded drives, by id: over, not heard for a while, watched */
+  drives: Record<string, Partial<Drive>>
   /** every write the page sent: method, path and body */
   writes: { method: string; path: string; body: unknown }[]
 }
@@ -68,11 +73,13 @@ export async function recordedApi(page: Page): Promise<ApiState> {
     shares: fixture('shares'),
     zones: fixture<Zone[]>('zones'),
     people: fixture<Person[]>('people-other'),
+    drives: {},
     writes: [],
   }
   const me = fixture<Person>('me')
   const now = '2026-12-20T12:00:00Z'
-  const drives = () => fixture<Drive[]>('sessions')
+  const asNow = (d: Drive) => ({ ...d, ...state.drives[d.source_session] })
+  const drives = () => fixture<Drive[]>('sessions').map(asNow)
   /** who active shares let see one of my drives, as the registry works it out */
   const audienceOf = (d: Drive) => state.shares.by_me
     .filter((s) => s.active && (s.source_session === d.source_session || (s.kind === 'car' && s.vehicle_id === d.vehicle_id)))
@@ -135,6 +142,7 @@ export async function recordedApi(page: Page): Promise<ApiState> {
       const rows = drives()
         .filter((d) => whose === 'all' ? !hidden.has(d.source_session) : whose === 'shared' ? d.owner && !hidden.has(d.source_session) : !d.owner)
         .filter((d) => !car || d.vehicle_id === Number(car))
+        .filter((d) => url.searchParams.get('recording') !== 'true' || d.state === 'open')
       return json(route, 200, rows.map(withAudience))
     }
     if (p === '/people') {
@@ -204,7 +212,7 @@ export async function recordedApi(page: Page): Promise<ApiState> {
       const [, id, part] = m
       const file = path.join(FIXTURES, `${part ?? 'session'}-${decodeURIComponent(id)}.json`)
       if (req.method() === 'DELETE') return route.fulfill({ status: 204 })
-      if (!part && fs.existsSync(file)) return json(route, 200, withAudience(JSON.parse(fs.readFileSync(file, 'utf8'))))
+      if (!part && fs.existsSync(file)) return json(route, 200, withAudience(asNow(JSON.parse(fs.readFileSync(file, 'utf8')))))
       if (fs.existsSync(file)) return json(route, 200, JSON.parse(fs.readFileSync(file, 'utf8')))
       if (part === 'track' && fs.existsSync(path.join(FIXTURES, `session-${id}.json`))) {
         return json(route, 200, { source_session: id, columns: fixture<{ columns: string[] }>('track-stack-a').columns, rows: [] })

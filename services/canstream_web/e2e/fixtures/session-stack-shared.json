@@ -30,5 +30,7 @@
   "name": "Other Driver",
   "email": "other@example.com"
  },
- "shared_with": []
+ "shared_with": [],
+ "last_heard_at": "2026-11-20T10:01:22Z",
+ "watching": []
 }

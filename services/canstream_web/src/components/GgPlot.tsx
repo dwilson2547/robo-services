@@ -1,13 +1,21 @@
 import * as C from '../lib/palette'
-import { type Point, gScale } from '../lib/track'
+import { type Readings, gScale } from '../lib/track'
 
 const SIZE = 300
 const PAD = 22
 
-/** The g-g plot: every second's g across (right +) and along (speeding up +), rings each 0.25 g. */
-export function GgPlot({ points, cursor }: { points: Point[]; cursor: Point | null }) {
-  const both = points.flatMap((p) => (p.lonG !== null && p.latG !== null ? [{ lat: p.latG, lon: p.lonG }] : []))
-  const reach = gScale(points)
+/**
+ * The g-g plot: every second's g across (right +) and along (speeding up +), rings each 0.25 g.
+ * With `trail` the seconds are the last few of a live drive: a line that fades towards the oldest.
+ * `reach`, in g, keeps the rings where they are while the seconds change.
+ */
+export function GgPlot({ points, cursor, trail = false, reach = gScale(points) }: {
+  points: Readings[]
+  cursor: Readings | null
+  trail?: boolean
+  reach?: number
+}) {
+  const both = points.flatMap((p) => (p.lonG !== null && p.latG !== null ? [{ s: p.s, lat: p.latG, lon: p.lonG }] : []))
   const r = SIZE / 2 - PAD
   const c = SIZE / 2
   const px = (g: number) => c + (g / reach) * r
@@ -33,9 +41,14 @@ export function GgPlot({ points, cursor }: { points: Point[]; cursor: Point | nu
       <text x={c} y={SIZE - 4} fill={C.MUTED} fontSize={11} textAnchor="middle">braking</text>
       <text x={4} y={c - 4} fill={C.MUTED} fontSize={11}>left</text>
       <text x={SIZE - 4} y={c - 4} fill={C.MUTED} fontSize={11} textAnchor="end">right</text>
-      {both.map((p, i) => (
-        <circle key={i} cx={px(p.lat)} cy={py(p.lon)} r={2.2} fill={C.PRIMARY} opacity={0.45} />
-      ))}
+      {trail
+        ? both.slice(1).map((p, i) => (
+          <line key={p.s} x1={px(both[i].lat)} y1={py(both[i].lon)} x2={px(p.lat)} y2={py(p.lon)} stroke={C.PRIMARY}
+            strokeWidth={2.5} strokeLinecap="round" opacity={(i + 1) / both.length} />
+        ))
+        : both.map((p) => (
+          <circle key={p.s} cx={px(p.lat)} cy={py(p.lon)} r={2.2} fill={C.PRIMARY} opacity={0.45} />
+        ))}
       {cursor && cursor.latG !== null && cursor.lonG !== null && (
         <circle cx={px(cursor.latG)} cy={py(cursor.lonG)} r={6} fill={C.CURSOR} stroke={C.BG} strokeWidth={2} />
       )}

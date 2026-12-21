@@ -32,5 +32,7 @@
    "name": "Other Driver",
    "email": "other@example.com"
   }
- ]
+ ],
+ "last_heard_at": "2026-12-01T18:05:00Z",
+ "watching": []
 }

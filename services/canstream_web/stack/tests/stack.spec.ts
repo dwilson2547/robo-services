@@ -2,17 +2,15 @@
 // the fake sign-in server: it signs in without a login screen, refreshes with rotation, and
 // takes test controls (/control/*). Access lasts 40 s there (docker-compose.yml), so a sign-in
 // really does run out within a test. The tests change the stack and run in order.
-import { type APIRequestContext, type Browser, type Page, expect, test } from '@playwright/test'
+import { type APIRequestContext, type Page, expect, test } from '@playwright/test'
 
 import { blankTiles } from '../../e2e/support'
-
-const OIDC = 'http://localhost:9400'
+import { HOME, OIDC, asUser, metres, otherBrowser } from './people'
 
 test.describe.configure({ mode: 'serial' })
 
 interface Counts { authorize: number; code: number; refresh: number; refreshRejected: number; revoke: number }
 const counts = async (request: APIRequestContext): Promise<Counts> => (await request.get(`${OIDC}/control/counts`)).json()
-const asUser = (request: APIRequestContext, name: 'driver' | 'other') => request.post(`${OIDC}/control/user`, { form: { name } })
 
 /** Move this browser's idea of when its access token runs out, without touching the server's. */
 const tokenEndsIn = (page: Page, ms: number) => page.evaluate((inMs) => {
@@ -67,10 +65,11 @@ test('an access token the registry refuses as expired is refreshed and the call 
   await expect(rows(page)).toHaveCount(4)
   // the browser believes its token is good for an hour; the server's 40 s run out
   await tokenEndsIn(page, 3_600_000)
-  await page.waitForTimeout(42_000)
   const before = await counts(request)
   const refused: number[] = []
   page.on('response', (r) => r.url().includes('/api/app/') && r.status() === 401 && refused.push(r.status()))
+  // the page asks which drives are live every 20 s, so it may be that call which is refused
+  await page.waitForTimeout(42_000)
   await rows(page).nth(1).click()
   await expect(page.getByTestId('summary-card')).toBeVisible()
   expect(refused.length).toBeGreaterThan(0)
@@ -218,17 +217,6 @@ test('revoking a phone\'s upload key on the site removes it from the registry', 
 
 // plan step 3: sharing between two people, each in their own browser
 
-/** A second browser signed in as the other user; the next sign-in is the driver's again. */
-async function otherBrowser(browser: Browser, request: APIRequestContext): Promise<Page> {
-  await asUser(request, 'other')
-  const page = await (await browser.newContext()).newPage()
-  await blankTiles(page)
-  await page.goto('/')
-  await expect(page.getByRole('button', { name: 'Other Driver' })).toBeVisible()
-  await asUser(request, 'driver')
-  return page
-}
-
 /** Open a drive and return the route the registry sent for it: [seconds, lat, lon] per point. */
 async function routeOf(page: Page, id: string): Promise<[number, number, number][]> {
   const answer = page.waitForResponse((r) => r.url().endsWith(`/sessions/${id}/track`) && r.status() === 200)
@@ -238,14 +226,7 @@ async function routeOf(page: Page, id: string): Promise<[number, number, number]
   return points.map((p) => [p[s], p[lat], p[lon]])
 }
 
-/** Metres between two nearby points: good to centimetres over the few hundred metres checked here. */
-function metres([lat1, lon1]: [number, number], [lat2, lon2]: [number, number]): number {
-  const perDeg = 111_195
-  return Math.hypot((lat2 - lat1) * perDeg, (lon2 - lon1) * perDeg * Math.cos((lat1 * Math.PI) / 180))
-}
-
-// the seed's privacy zones (stack/seed/seed.py), each round its owner's start
-const HOME = { at: [10, 20] as [number, number], reach: 200 }
+// the other user's privacy zone (stack/seed/seed.py), round where their drive starts
 const OTHER_HOME = { at: [10.02, 20.02] as [number, number], reach: 150 }
 
 test('a drive someone shares is read without the places they keep private, and can\'t be changed', async ({ page, browser, request }) => {

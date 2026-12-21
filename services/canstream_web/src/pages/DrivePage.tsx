@@ -1,71 +1,35 @@
-import { type CSSProperties, Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
 
 import { useViewer } from '../App'
-import { ApiError, type AppSession, type Person, deleteSession, getSession, getSummary, getTrack } from '../api/client'
+import { ApiError, type AppSession, getSession, getSummary, getTrack } from '../api/client'
+import { useRecording } from '../api/useRecording'
 import { type Resource, useResource } from '../api/useResource'
-import { SignedOut } from '../auth/session'
-import { ConfirmDialog } from '../components/ConfirmDialog'
+import { DetailsCard } from '../components/DetailsCard'
+import { ShareDrive, WhoSees } from '../components/DriveSharing'
 import { GgPlot } from '../components/GgPlot'
+import { type Line, Lines } from '../components/Lines'
 import { RoadBar } from '../components/RoadBar'
-import { RouteMap } from '../components/RouteMap'
-import { ShareDialog } from '../components/ShareDialog'
+import { RouteCard } from '../components/RouteCard'
 import { Empty, ErrorState, Loading } from '../components/States'
 import { Timeline } from '../components/Timeline'
-import { driveTitle, stateLabel } from '../lib/format'
-import { audience, driveOf } from '../lib/sharing'
+import { driveTitle, stateLabel, timeText } from '../lib/format'
 import { type Moment, type MomentKind, momentColor, momentDetail, momentTitle, moments as momentsOf } from '../lib/moments'
-import { type DriveSummary, RATED_FROM_KPH, lines, parseSummary, roadShares, roadText, tiles } from '../lib/summary'
-import {
-  COLOR_BY, type ColorBy, type Point, ROAD_BANDS, band, brakeText, gText, has, legend, parseTrack, pointAt, roadText as pointRoadText,
-} from '../lib/track'
+import { type DriveSummary, RATED_FROM_KPH, parseSummary, roadShares, roadText, tiles } from '../lib/summary'
+import { type Point, ROAD_BANDS, band, brakeText, gText, parseTrack, pointAt, roadText as pointRoadText } from '../lib/track'
 import * as U from '../lib/units'
+import { LiveDrive } from './LiveDrive'
 
 const NO_POINTS: Point[] = []
 const NO_MOMENTS: Moment[] = []
 
-/** One drive: the map and timeline with a shared cursor, its moments, and the summary beside them. */
+/** One drive: live while it is being recorded, then its map, timeline, moments and summary. */
 export function DrivePage() {
   const id = useParams().id!
-  const { units } = useViewer()
   const session = useResource(() => getSession(id), [id])
-  const summary = useResource(() => getSummary(id).then(parseSummary), [id])
-  const track = useResource(() => getTrack(id).then(parseTrack), [id])
-  const [cursorS, setCursorS] = useState<number | null>(null)
-  const [sharing, setSharing] = useState(false)
-  // who can see it, refreshed in place after a share changes (a reload would close the dialog)
-  const [sharedWith, setSharedWith] = useState<{ id: string; people: Person[] } | null>(null)
-  const mapRef = useRef<HTMLDivElement>(null)
-
-  const points = track.status === 'ready' ? track.data : NO_POINTS
-  const sum = summary.status === 'ready' ? summary.data : null
-  // stable between cursor moves, so the map keeps its markers instead of redrawing them
-  const ms = useMemo(() => (sum ? momentsOf(sum) : NO_MOMENTS), [sum])
-  const cursor = cursorS === null ? null : pointAt(points, cursorS)
-
-  /** A moment picked from the list: put the cursor on it and bring the map into view to show where. */
-  const showMoment = useCallback((s: number) => {
-    setCursorS(s)
-    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    mapRef.current?.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' })
-  }, [])
-
-  const title = session.status === 'ready' ? driveTitle(session.data.started_at, id) : 'Drive'
-  useEffect(() => {
-    document.title = `${title} · CANStream`
-  }, [title])
-
-  const sharesChanged = useCallback(() => {
-    getSession(id).then((x) => setSharedWith({ id, people: x.shared_with }), () => {
-      // the dialog's own list shows the change; the header catches up on the next visit
-    })
-  }, [id])
-
-  const reloadAll = () => {
-    session.reload()
-    summary.reload()
-    track.reload()
-  }
+  const recording = useRecording()
+  // the drive whose end was seen here, live
+  const [sawEndOf, setSawEndOf] = useState<string | null>(null)
 
   if (session.status === 'loading') return <Loading what="the drive" />
   if (session.status === 'error') {
@@ -78,12 +42,73 @@ export function DrivePage() {
       <ErrorState title="Can't load this drive" message={session.error.message} onRetry={session.reload} />
     )
   }
-
   const s = session.data
-  const pill = stateLabel(s.state, s.completeness_pct)
-  const nothingArrived = s.state !== 'open' && s.completeness_pct !== null && s.completeness_pct <= 0
-  const people = sharedWith?.id === id ? sharedWith.people : s.shared_with
+  if (s.state === 'open') {
+    const over = () => {
+      setSawEndOf(id)
+      session.refresh()
+      recording.refresh()
+    }
+    return <LiveDrive key={id} s={s} onOver={over} onChanged={session.refresh} />
+  }
+  return <DriveView key={id} s={s} sawEnd={sawEndOf === id} onChanged={session.refresh} />
+}
 
+/** How often to ask for the summary of a drive that has just ended, and for how long after its end:
+ *  drive-summary works it out once the drive's last frame is a couple of minutes old. */
+const SUMMARY_EVERY_MS = 10_000
+const SUMMARY_WITHIN_MS = 15 * 60_000
+
+/** A drive that is over: the map and timeline with a shared cursor, its moments, and the summary beside them. */
+function DriveView({ s, sawEnd, onChanged }: { s: AppSession; sawEnd: boolean; onChanged: () => void }) {
+  const id = s.source_session
+  const { units } = useViewer()
+  const summary = useResource(() => getSummary(id).then(parseSummary), [id])
+  const track = useResource(() => getTrack(id).then(parseTrack), [id])
+  const [cursorS, setCursorS] = useState<number | null>(null)
+  const mapRef = useRef<HTMLDivElement>(null)
+
+  const points = track.status === 'ready' ? track.data : NO_POINTS
+  const sum = summary.status === 'ready' ? summary.data : null
+  // stable between cursor moves, so the map keeps its markers instead of redrawing them
+  const ms = useMemo(() => (sum ? momentsOf(sum) : NO_MOMENTS), [sum])
+  const cursor = cursorS === null ? null : pointAt(points, cursorS)
+
+  /** A moment picked from the list: put the cursor on it and bring the map into view to show where. */
+  const showMoment = useCallback((at: number) => {
+    setCursorS(at)
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    mapRef.current?.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' })
+  }, [])
+
+  const title = driveTitle(s.started_at, id)
+  useEffect(() => {
+    document.title = `${title} · CANStream`
+  }, [title])
+
+  // just ended: the summary turns up by itself, and with it the last of the route and its state
+  const endedAt = s.ended_at === null ? null : Date.parse(s.ended_at)
+  const missing = summary.status === 'error' && summary.error.status === 404
+  const { refresh: refreshSummary } = summary
+  const { refresh: refreshTrack } = track
+  useEffect(() => {
+    if (!missing || endedAt === null) return
+    const t = window.setInterval(() => {
+      if (Date.now() - endedAt > SUMMARY_WITHIN_MS || document.visibilityState !== 'visible') return
+      refreshSummary()
+      refreshTrack()
+      onChanged()
+    }, SUMMARY_EVERY_MS)
+    return () => window.clearInterval(t)
+  }, [missing, endedAt, refreshSummary, refreshTrack, onChanged])
+  const reloadAll = () => {
+    summary.reload()
+    track.reload()
+    onChanged()
+  }
+
+  const pill = stateLabel(s.state, s.completeness_pct)
+  const nothingArrived = s.completeness_pct !== null && s.completeness_pct <= 0
   return (
     <>
       <div className="crumbs"><Link to="/">Drives</Link> ›</div>
@@ -92,25 +117,24 @@ export function DrivePage() {
           <h1>{title}</h1>
           <div className="muted">
             {s.vehicle_name ?? 'No car'} · <span className={`pill ${pill.tone}`}>{pill.text}</span>
-            {s.owner ? (
-              <> · Shared by <strong className="who">{s.owner.name}</strong>: places they keep private are left out</>
-            ) : people.length > 0 && (
-              <> · Shared with <strong className="who" title={people.map((p) => p.name).join(', ')}>{audience(people)}</strong></>
-            )}
+            <WhoSees s={s} />
           </div>
         </div>
-        {!s.owner && <button className="btn" onClick={() => setSharing(true)}>Share</button>}
+        <ShareDrive s={s} onChanged={onChanged} />
       </div>
-      {sharing && (
-        <ShareDialog target={{ kind: 'drive', sourceSession: s.source_session, startedAt: s.started_at, vehicleId: s.vehicle_id, vehicleName: s.vehicle_name }}
-          onClose={() => setSharing(false)} onChanged={sharesChanged} />
+      {sawEnd && s.ended_at && missing && (
+        <div className="banner live" role="status">
+          <p>
+            <strong>The drive ended at {timeText(s.ended_at)}.</strong> Its summary shows up here by itself, usually in a
+            couple of minutes.
+          </p>
+        </div>
       )}
       <StateBanner s={s} onRefresh={reloadAll} />
       <div className="drive-grid">
         <div className="stack">
           <div ref={mapRef}>
-            <MapCard track={track} points={points} moments={ms} cursor={cursor} units={units} state={s.state}
-              onPick={setCursorS} />
+            <MapCard track={track} points={points} moments={ms} cursor={cursor} units={units} onPick={setCursorS} />
           </div>
           {points.length >= 2 && (
             <div className="card">
@@ -122,7 +146,7 @@ export function DrivePage() {
           <MomentsCard summary={summary} moments={ms} cursorS={cursor?.s ?? null} units={units} onPick={showMoment} />
         </div>
         <div className="stack">
-          <SummaryRail summary={summary} state={s.state} nothingArrived={nothingArrived} units={units} />
+          <SummaryRail summary={summary} nothingArrived={nothingArrived} units={units} />
           <GForceCard points={points} cursor={cursor} sum={sum} />
           <DetailsCard s={s} sum={sum} units={units} />
         </div>
@@ -148,14 +172,6 @@ function readout(p: Point | null, u: U.Units): string {
 }
 
 function StateBanner({ s, onRefresh }: { s: AppSession; onRefresh: () => void }) {
-  if (s.state === 'open') {
-    return (
-      <div className="banner live" role="status">
-        <p><strong>Still recording.</strong> This shows what has arrived so far; the summary comes once the drive ends.</p>
-        <button className="btn small" onClick={onRefresh}>Refresh</button>
-      </div>
-    )
-  }
   if (s.state === 'incomplete') {
     const pct = s.completeness_pct
     return (
@@ -186,14 +202,9 @@ function MapCard(props: {
   moments: Moment[]
   cursor: Point | null
   units: U.Units
-  state: AppSession['state']
   onPick: (s: number) => void
 }) {
-  const { track, points, units } = props
-  const available = useMemo(() => COLOR_BY.filter((c) => has(c.id, points)), [points])
-  const [chosen, setChosen] = useState<ColorBy>('speed')
-  const colorBy = available.some((c) => c.id === chosen) ? chosen : available[0]?.id ?? 'speed'
-
+  const { track, points, moments, cursor, units, onPick } = props
   if (track.status === 'loading') return <div className="card"><Loading what="the route" /></div>
   if (track.status === 'error') {
     return <div className="card"><ErrorState title="Can't load the route" message={track.error.message} onRetry={track.reload} /></div>
@@ -201,32 +212,16 @@ function MapCard(props: {
   if (points.length < 2) {
     return (
       <div className="card">
-        <Empty title="No route for this drive">
-          {props.state === 'open' ? 'No GPS fix has arrived yet.' : 'No GPS fixes reached the server for this drive.'}
-        </Empty>
+        <Empty title="No route for this drive">No GPS fixes reached the server for this drive.</Empty>
       </div>
     )
   }
   return (
-    <div className="card">
-      <div className="map-head">
-        <div role="group" aria-label="Colour the route by" className="chips">
-          {available.map((c) => (
-            <button key={c.id} className="chip" aria-pressed={c.id === colorBy} onClick={() => setChosen(c.id)}>{c.label}</button>
-          ))}
-        </div>
-        <div className="legend" data-testid="legend">
-          {legend(colorBy, units, points).map((b) => (
-            <span key={b.label} style={{ '--c': b.color } as CSSProperties}>{b.label}</span>
-          ))}
-        </div>
-      </div>
-      <RouteMap points={points} colorBy={colorBy} units={units} moments={props.moments} cursor={props.cursor}
-        onPick={props.onPick} />
+    <RouteCard points={points} units={units} moments={moments} cursor={cursor} onPick={onPick}>
       <div className="readout" aria-live="polite" data-testid="readout">
-        {props.cursor ? readout(props.cursor, units) : <span className="muted">Click the route or the timeline to see a moment.</span>}
+        {cursor ? readout(cursor, units) : <span className="muted">Click the route or the timeline to see a moment.</span>}
       </div>
-    </div>
+    </RouteCard>
   )
 }
 
@@ -288,15 +283,14 @@ function MomentsCard(props: {
   )
 }
 
-function SummaryMissing(props: { error: ApiError; state: AppSession['state']; nothingArrived: boolean; onRetry: () => void }) {
+function SummaryMissing(props: { error: ApiError; nothingArrived: boolean; onRetry: () => void }) {
   if (props.error.status !== 404) {
     return <ErrorState title="Can't load the summary" message={props.error.message} onRetry={props.onRetry} />
   }
   // drive-summary works a drive out once it has ended (or gone quiet) and its last frame is a
   // couple of minutes old; a drive with no rows at all it never summarises
-  const why = props.state === 'open' ? "It's worked out once the drive ends."
-    : props.nothingArrived ? 'There is nothing to summarise until some of its data reaches the server.'
-      : 'It usually follows a couple of minutes after the drive ends, once its frames have arrived.'
+  const why = props.nothingArrived ? 'There is nothing to summarise until some of its data reaches the server.'
+    : 'It usually follows a couple of minutes after the drive ends, once its frames have arrived.'
   return (
     <Empty title={props.nothingArrived ? 'No summary' : 'Summary not ready yet'}>
       <div>{why}</div>
@@ -307,7 +301,6 @@ function SummaryMissing(props: { error: ApiError; state: AppSession['state']; no
 
 function SummaryRail(props: {
   summary: Resource<DriveSummary>
-  state: AppSession['state']
   nothingArrived: boolean
   units: U.Units
 }) {
@@ -316,7 +309,7 @@ function SummaryRail(props: {
   if (summary.status === 'error') {
     return (
       <div className="card">
-        <SummaryMissing error={summary.error} state={props.state} nothingArrived={props.nothingArrived} onRetry={summary.reload} />
+        <SummaryMissing error={summary.error} nothingArrived={props.nothingArrived} onRetry={summary.reload} />
       </div>
     )
   }
@@ -354,19 +347,6 @@ function SummaryRail(props: {
   )
 }
 
-/** A row of a label/value list: its key, label and value. */
-type Line = [key: string, label: ReactNode, value: ReactNode]
-
-function Lines({ rows, numeric = false, style }: { rows: Line[]; numeric?: boolean; style?: CSSProperties }) {
-  return (
-    <dl className="lines" style={style}>
-      {rows.map(([key, label, value]) => (
-        <Fragment key={key}><dt>{label}</dt><dd className={numeric ? 'num' : undefined}>{value}</dd></Fragment>
-      ))}
-    </dl>
-  )
-}
-
 /** The g-g plot from the route's seconds (there before the summary is), with the summary's peaks. */
 function GForceCard({ points, cursor, sum }: { points: Point[]; cursor: Point | null; sum: DriveSummary | null }) {
   const plotted = points.some((p) => p.latG !== null && p.lonG !== null)
@@ -383,56 +363,6 @@ function GForceCard({ points, cursor, sum }: { points: Point[]; cursor: Point | 
       <h2>G-force</h2>
       {plotted ? <GgPlot points={points} cursor={cursor} /> : <div className="muted">No g readings to plot for this drive.</div>}
       {peaks.length > 0 && <Lines numeric style={{ marginTop: 8 }} rows={peaks.map(([k, v]): Line => [k, k, v])} />}
-    </div>
-  )
-}
-
-function DetailsCard({ s, sum, units }: { s: AppSession; sum: DriveSummary | null; units: U.Units }) {
-  const navigate = useNavigate()
-  const [confirming, setConfirming] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const recording = s.state === 'open'
-  const drive = driveOf(s.started_at, s.source_session)
-
-  const remove = () => {
-    setBusy(true)
-    setError(null)
-    deleteSession(s.source_session).then(
-      () => navigate('/', { state: { toast: `Deleted the ${drive}` } }),
-      (e: unknown) => {
-        setBusy(false)
-        if (e instanceof SignedOut) return
-        const status = e instanceof ApiError ? e.status : 0
-        setError(status === 409 ? "This drive is still recording. Delete it once it's ended."
-          : status === 503 ? "The drive's data couldn't be deleted, so nothing was. Try again shortly."
-            : status === 404 ? 'This drive is already gone.'
-              : e instanceof ApiError ? e.message : String(e))
-      },
-    )
-  }
-
-  return (
-    <div className="card" data-testid="details-card">
-      <h2>Details</h2>
-      <Lines rows={[
-        ...(sum ? lines(sum, units) : []).map(([k, v]): Line => [k, k, v]),
-        ['Mode', 'Mode', s.mode ?? '–'],
-        ['Recording', 'Recording', <span className="num" style={{ wordBreak: 'break-all' }}>{s.source_session}</span>],
-      ]} />
-      {!s.owner && <div style={{ marginTop: 16 }}>
-        <button className="btn danger" disabled={recording} onClick={() => setConfirming(true)}
-          title={recording ? "A drive can't be deleted while it's recording" : undefined}>
-          Delete drive
-        </button>
-        {recording && <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>Can't delete while it's recording.</div>}
-      </div>}
-      {confirming && (
-        <ConfirmDialog title="Delete this drive?" confirmLabel="Delete drive" busy={busy} error={error}
-          onConfirm={remove} onCancel={() => { setConfirming(false); setError(null) }}>
-          <p>The <strong>{drive}</strong>, its route, summary and snapshots will be deleted. This can't be undone.</p>
-        </ConfirmDialog>
-      )}
     </div>
   )
 }
