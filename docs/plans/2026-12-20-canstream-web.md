@@ -134,7 +134,10 @@ Built 2026-12-20, as above, with these choices:
 - Tested: registry tests (32), unit, mocked browser tests, and the real stack with two people signed in.
 - Deployed 2026-12-20 (`20261220-share-v1`, site and registry). Checked in prod with a second account that has
   nothing shared with it: it signs in, sees only its own empty pages, and every drive of someone else is "not
-  found". Not yet checked in prod: a real drive shared with it.
+  found".
+- Checked in prod 2026-12-21 with a real drive shared with that account, starting inside a zone: no route point,
+  corner, braking or road hit from the hidden area reaches it, every other route point does, and the page offers
+  neither Share nor Delete.
 
 ### 4. Live
 
