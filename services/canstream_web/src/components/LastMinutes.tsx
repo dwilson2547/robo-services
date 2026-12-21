@@ -26,7 +26,12 @@ interface Strip {
  * Speed and throttle over the last two minutes, scrolling left as seconds arrive. Pointing at
  * either reads both at that moment.
  */
-export function LastMinutes({ seconds, units }: { seconds: Second[]; units: Units }) {
+export function LastMinutes({ seconds, units, lastSeen }: {
+  seconds: Second[]
+  units: Units
+  /** they end when the car was last seen, not now */
+  lastSeen: boolean
+}) {
   const [box, width] = useWidth(240)
   const [agoS, setAgoS] = useState<number | null>(null)
   const shown = lastSeconds(seconds, SPAN_S)
@@ -54,12 +59,12 @@ export function LastMinutes({ seconds, units }: { seconds: Second[]; units: Unit
 
   return (
     <div className="card" data-testid="last-minutes">
-      <h2>Last 2 minutes</h2>
+      <h2>Last 2 minutes{lastSeen && ' seen'}</h2>
       <div className="strips" ref={box}>
         {strips.map((strip) => {
           const y = (v: number) => PAD + PLOT_H - (Math.min(v, strip.max) / strip.max) * PLOT_H
           const v = read && strip.value(read)
-          const now = strip.value(shown[shown.length - 1])
+          const newestV = strip.value(shown[shown.length - 1])
           return (
             <div key={strip.key} data-strip={strip.key}>
               <div className="strip-head">
@@ -72,7 +77,7 @@ export function LastMinutes({ seconds, units }: { seconds: Second[]; units: Unit
                 )}
               </div>
               <svg width={width} height={PLOT_H + 2 * PAD} viewBox={`0 0 ${width} ${PLOT_H + 2 * PAD}`} role="img"
-                aria-label={`${strip.label} over the last two minutes, now ${now === null ? 'unknown' : `${now.toFixed(0)}${strip.unit}`}`}
+                aria-label={`${strip.label} over the last two minutes, ${lastSeen ? 'last' : 'now'} ${newestV === null ? 'unknown' : `${newestV.toFixed(0)}${strip.unit}`}`}
                 onPointerMove={move} onPointerDown={move} onPointerLeave={() => setAgoS(null)}>
                 {[0, strip.max / 2, strip.max].map((g) => (
                   <g key={g}>

@@ -1,6 +1,6 @@
 // What the line charts over a drive's seconds share: the line itself and a width that follows the page.
 
-import { type RefObject, useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { MAX_GAP_S, type Readings } from './track'
 
@@ -23,16 +23,16 @@ export function linePath<T extends Readings>(
   return d
 }
 
-/** An element's width as the page is resized, never less than `least`: the box to measure, and its width. */
-export function useWidth(least: number): [RefObject<HTMLDivElement>, number] {
-  const box = useRef<HTMLDivElement>(null)
+/** An element's width as the page is resized, never less than `least`: the ref of the box to
+ *  measure (which may turn up later than its component), and its width. */
+export function useWidth(least: number): [(el: HTMLDivElement | null) => void, number] {
+  const [el, box] = useState<HTMLDivElement | null>(null)
   const [width, setWidth] = useState(900)
   useEffect(() => {
-    const el = box.current
     if (!el) return
     const ro = new ResizeObserver(([entry]) => setWidth(Math.max(least, Math.round(entry.contentRect.width))))
     ro.observe(el)
     return () => ro.disconnect()
-  }, [least])
+  }, [el, least])
   return [box, width]
 }

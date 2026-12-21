@@ -66,6 +66,8 @@ export function LiveDrive({ s, onOver, onChanged }: { s: AppSession; onOver: () 
   const behindS = live && live.behindS !== null ? live.behindS + since : null
   const isQuiet = quietS !== null && quietS >= QUIET_S
   const watching = live?.watching ?? []
+  // the newest second this viewer has isn't what the car does now
+  const lastSeen = isQuiet || (live?.withheld ?? false)
   return (
     <>
       <div className="crumbs"><Link to="/">Drives</Link> › Live now</div>
@@ -109,15 +111,16 @@ export function LiveDrive({ s, onOver, onChanged }: { s: AppSession; onOver: () 
           <div className="stack">
             <LiveMap live={live} points={points} owner={s.owner?.name ?? null} units={units} follow={follow}
               onLetGo={() => setFollow(false)} quietS={quietS} isQuiet={isQuiet || status === 'lost'} />
-            {live.seconds.length > 0 && <LastMinutes seconds={live.seconds} units={units} />}
+            {live.seconds.length > 0 && <LastMinutes seconds={live.seconds} units={units} lastSeen={lastSeen} />}
           </div>
           <div className="stack">
             {live.seconds.length > 0 && (
-              <>
+              <div className={`stack${lastSeen ? ' last-seen' : ''}`}>
+                {lastSeen && <div className="last-seen-note" role="status">As last seen, not as it is now</div>}
                 <NowCard seconds={live.seconds} units={units} />
                 <GMeterCard seconds={live.seconds} />
                 <RoadHereCard seconds={live.seconds} hits={live.hits} units={units} />
-              </>
+              </div>
             )}
             <LinkCard seconds={live.seconds} quietS={quietS} behindS={behindS} isQuiet={isQuiet} />
             <DetailsCard s={s} sum={null} units={units} />

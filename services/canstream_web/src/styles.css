@@ -182,6 +182,8 @@ table.moments tbody tr:hover, table.moments tbody tr[aria-selected='true'] { bac
 .meter + .meter { margin-top: 10px; }
 .meter .bar { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
 .meter .bar > span { display: block; height: 100%; border-radius: 3px; background: var(--primary); }
+.last-seen > .card { opacity: 0.75; }
+.last-seen-note { color: var(--muted); font-size: 14px; }
 .road-here { display: flex; align-items: center; gap: 12px; }
 .road-here .swatch { width: 36px; height: 36px; border-radius: 8px; background: var(--c); }
 
@@ -285,6 +287,7 @@ ul.people { list-style: none; margin: 0; padding: 0; }
 ul.people li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
 ul.people li > span:first-child { flex: 1 0 auto; max-width: 100%; overflow-wrap: anywhere; }
 ul.people li > .btn { margin-left: auto; }
+ul.people li > .btn + .btn { margin-left: 0; }
 ul.people li:last-child { border-bottom: 0; }
 .privacy-note { margin: 14px 0 0; font-size: 14px; color: var(--muted); }
 .who { color: var(--text); font-weight: 600; }

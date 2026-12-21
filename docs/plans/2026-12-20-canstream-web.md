@@ -147,11 +147,26 @@ Built 2026-12-20, as above, with these choices:
   stream says so and the page turns into the Drive page.
 - Site: the Live page (map following the car, readings, the G-meter, road level, link state) and the
   "Live now" strip on Drives.
-- ⚠ unverified: how far behind the car the page runs. A row is written once all of that second's data
-  has arrived, or after `VEHICLE_STATE_GRACE_S` (10 s) when part of it never does. Measure it on a real
-  drive. If it is too slow, the fallback is reading the raw telemetry topic directly.
+- How far behind the car the page runs, measured 2026-12-21 on the drives of the last 30 days: a second's row
+  is written a median 5.4 to 6.1 s after it began, 95% of them mostly within 6 to 9 s. That is good enough;
+  the raw telemetry topic isn't needed.
 - Failure cases: the phone loses signal (the "no new data" state, then the gap fills in), the viewer's
   share is removed mid-drive (the stream closes), the drive ends.
+
+Built 2026-12-21, as above, with these choices:
+
+- A viewer is sent the drive so far, then each second that is new, changed or gone, so the page always holds
+  what `/track` would give. The whole drive is worked out again when rows arrive: a second's g, road level and
+  the axes under them change with the seconds after it.
+- The stream ends with a reason: `over`, `gone` (deleted, or no longer shared) or `renew` (the viewer's sign-in
+  ran out: the page connects again with a fresh one). One that stops without a reason is a lost connection.
+- `GET /api/app/sessions` takes `recording=true` and says when a drive was last heard and, to its owner, who is
+  watching. The site asks every 20 s while its tab is in view.
+- A car inside a private place, or without a GPS fix, is off the map for other people. The owner sees where it
+  last had a fix.
+- Left out: distance on the "Live now" strip, choosing which readings to show, anything for races.
+- Update size on real drives: 2 to 3 rows and 200 to 300 bytes a second, 1.5 KB at most; a 33-minute drive so
+  far is about 200 KB. The page redraws in 14 ms per second of a two-hour drive.
 
 ### 5. Admin (later)
 

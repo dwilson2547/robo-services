@@ -54,8 +54,8 @@ export function DrivePage() {
   return <DriveView key={id} s={s} sawEnd={sawEndOf === id} onChanged={session.refresh} />
 }
 
-/** How often to ask for the summary of a drive that has just ended, and for how long after its end:
- *  drive-summary works it out once the drive's last frame is a couple of minutes old. */
+/** How often to ask for the summary of a drive that is just over, and for how long: drive-summary
+ *  works it out once the drive's last frame came a couple of minutes ago. */
 const SUMMARY_EVERY_MS = 10_000
 const SUMMARY_WITHIN_MS = 15 * 60_000
 
@@ -86,21 +86,24 @@ function DriveView({ s, sawEnd, onChanged }: { s: AppSession; sawEnd: boolean; o
     document.title = `${title} · CANStream`
   }, [title])
 
-  // just ended: the summary turns up by itself, and with it the last of the route and its state
-  const endedAt = s.ended_at === null ? null : Date.parse(s.ended_at)
+  // just over: the summary turns up by itself, and with it the last of the route and its state. A
+  // phone that had no signal sends the end, and the rest of the drive, long after it happened
+  const [openedAt] = useState(Date.now)
+  const over = s.ended_at !== null
+  const news = Math.max(...[s.ended_at, s.last_heard_at].map((t) => (t === null ? 0 : Date.parse(t))), sawEnd ? openedAt : 0)
   const missing = summary.status === 'error' && summary.error.status === 404
   const { refresh: refreshSummary } = summary
   const { refresh: refreshTrack } = track
   useEffect(() => {
-    if (!missing || endedAt === null) return
+    if (!missing || !over) return
     const t = window.setInterval(() => {
-      if (Date.now() - endedAt > SUMMARY_WITHIN_MS || document.visibilityState !== 'visible') return
+      if (Date.now() - news > SUMMARY_WITHIN_MS || document.visibilityState !== 'visible') return
       refreshSummary()
       refreshTrack()
       onChanged()
     }, SUMMARY_EVERY_MS)
     return () => window.clearInterval(t)
-  }, [missing, endedAt, refreshSummary, refreshTrack, onChanged])
+  }, [missing, over, news, refreshSummary, refreshTrack, onChanged])
   const reloadAll = () => {
     summary.reload()
     track.reload()

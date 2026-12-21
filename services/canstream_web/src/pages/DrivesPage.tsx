@@ -77,7 +77,7 @@ export function DrivesPage() {
     listedWith.current = liveIds
     const gen = listGen.current
     listSessions({ limit: PAGE, offset: 0, vehicleId: car, whose }).then(
-      (rows) => setList((l) => l.status === 'ready' && listGen.current === gen ? { ...l, rows: withNewest(l.rows, rows) } : l),
+      (rows) => setList((l) => l.status === 'ready' && listGen.current === gen ? { ...l, ...withNewest(l, rows) } : l),
       () => {},  // the list on screen stays as it was
     )
   }, [liveIds, car, whose])
@@ -192,11 +192,13 @@ export function DrivesPage() {
   )
 }
 
-/** The list with its newest drives as they are now; the older ones stay. */
-function withNewest(list: AppSession[], newest: AppSession[]): AppSession[] {
-  const key = (d: AppSession) => `${d.device_id}/${d.source_session}`
-  const fresh = new Set(newest.map(key))
-  return [...newest, ...list.filter((d) => !fresh.has(key(d)))]
+/** The list with its first page as it is now; what was loaded after that page's last drive stays.
+ *  A drive that is gone (deleted, no longer shared) goes from the list too. */
+function withNewest(list: { rows: AppSession[]; more: boolean }, page: AppSession[]): { rows: AppSession[]; more: boolean } {
+  if (page.length < PAGE) return { rows: page, more: false }
+  const last = page[page.length - 1]
+  const at = list.rows.findIndex((d) => d.device_id === last.device_id && d.source_session === last.source_session)
+  return at < 0 ? { rows: page, more: true } : { rows: [...page, ...list.rows.slice(at + 1)], more: list.more }
 }
 
 function DriveRow({ d, units, whose }: { d: AppSession; units: U.Units; whose: Whose }) {

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import {
-  ApiError, type Person, type Share, createShares, findPeople, listZones, removeShare,
+  ApiError, type Person, type Share, createShares, findPeople, listZones, removeShare, updateShare,
 } from '../api/client'
 import { useResource } from '../api/useResource'
 import { useShares } from '../api/useShares'
@@ -22,7 +22,8 @@ const SEARCH_DELAY_MS = 250
 
 /**
  * Share a drive, or every drive of its car, with people who have signed in: pick them, choose
- * live view (`live`: ticked from the start) and when it ends, see who has access and remove them.
+ * live view and when it ends, see who has access and remove them. `live`, for a drive being
+ * recorded: live view is ticked from the start, and someone who has access without it can get it.
  * View only. `onChanged` runs after every share or removal, so the page behind can show who has access.
  */
 export function ShareDialog({ target, live = false, onClose, onChanged }: {
@@ -58,10 +59,12 @@ export function ShareDialog({ target, live = false, onClose, onChanged }: {
   }, [mine, what, carId, target])
   const hasAccess = useCallback((p: Person): string | null => {
     if (!access) return null
-    if (access.direct.some((s) => s.active && s.grantee.id === p.id)) return 'Already has access'
-    if (access.viaCar.some((s) => s.active && s.grantee.id === p.id)) return `Sees every drive of ${carName}`
-    return null
-  }, [access, carName])
+    const direct = access.direct.find((s) => s.active && s.grantee.id === p.id)
+    if (direct) return live && !direct.include_live ? 'Has access without live view: turn it on below' : 'Already has access'
+    // through the car but not live: this drive can still be shared with them live
+    const viaCar = access.viaCar.find((s) => s.active && s.grantee.id === p.id)
+    return viaCar && (viaCar.include_live || !live) ? `Sees every drive of ${carName}` : null
+  }, [access, carName, live])
 
   const refreshShares = shares.refresh
   const changed = useCallback(() => {
@@ -104,6 +107,24 @@ export function ShareDialog({ target, live = false, onClose, onChanged }: {
         const err = e instanceof ApiError ? e : new ApiError(0, String(e))
         if (Object.keys(err.fields).length) setFields(err.fields)
         else setError(err.status === 404 ? `This ${what === 'car' ? 'car' : 'drive'} is gone, or isn't yours to share.` : err.message)
+      },
+    )
+  }
+
+  const turnOnLive = (s: Share) => {
+    setBusy(true)
+    setError(null)
+    updateShare(s.id, { include_live: true, ends_at: s.ends_at }).then(
+      () => {
+        setBusy(false)
+        setToast({ message: `${s.grantee.name} can watch live now` })
+        changed()
+      },
+      (e: unknown) => {
+        setBusy(false)
+        if (e instanceof SignedOut) return
+        if (e instanceof ApiError && e.status === 404) return changed()  // removed meanwhile: the list says so
+        setError(`Couldn't turn on live view for ${s.grantee.name}: ${e instanceof ApiError ? e.message : String(e)}`)
       },
     )
   }
@@ -175,12 +196,15 @@ export function ShareDialog({ target, live = false, onClose, onChanged }: {
           {access && (
             <ul className="people">
               <li><span><strong>You</strong></span><span className="muted">Owner</span></li>
-              {access.direct.map((s) => <SharedPerson key={s.id} share={s} onRemove={() => setRemoving(s)} />)}
+              {access.direct.map((s) => (
+                <SharedPerson key={s.id} share={s} onRemove={() => setRemoving(s)} busy={busy}
+                  onLive={live && s.active && !s.include_live ? () => turnOnLive(s) : undefined} />
+              ))}
               {access.viaCar.map((s) => (
                 <li key={s.id}>
                   <span>
                     <strong>{s.grantee.name}</strong>
-                    <span className="sub">Sees every drive of {carName}: change that from the car or Sharing</span>
+                    <span className="sub">Sees every drive of {carName}{live && !s.include_live && ' once it is over'}: change that from the car or Sharing</span>
                   </span>
                   <span className="muted">{s.active ? `Ends: ${endsText(s)}` : endsText(s)}</span>
                 </li>
@@ -205,14 +229,20 @@ export function ShareDialog({ target, live = false, onClose, onChanged }: {
   )
 }
 
-/** Someone who has access, on what terms, with Remove: a row of a `people` list. */
-export function SharedPerson({ share: s, onRemove }: { share: Share; onRemove: () => void }) {
+/** Someone who has access, on what terms, with Remove and, given `onLive`, live view to turn on: a row of a `people` list. */
+export function SharedPerson({ share: s, onRemove, onLive, busy }: {
+  share: Share
+  onRemove: () => void
+  onLive?: () => void
+  busy?: boolean
+}) {
   return (
     <li>
       <span><strong>{s.grantee.name}</strong>{s.grantee.email && <span className="sub">{s.grantee.email}</span>}</span>
       <span className="muted">
         {s.include_live && <span className="pill">Live</span>} {s.active ? `Ends: ${endsText(s)}` : endsText(s)}
       </span>
+      {onLive && <button className="btn small" onClick={onLive} disabled={busy}>Turn on live view</button>}
       <button className="btn small danger" onClick={onRemove}>Remove</button>
     </li>
   )

@@ -1,7 +1,7 @@
 import { type Locator, type Page, expect, test as base } from '@playwright/test'
 
 import { LiveServer } from './live-server'
-import { type ApiState, fixture, standard } from './support'
+import { type ApiState, type MockShare, fixture, standard } from './support'
 
 /** drive-summary's answer for the seeded drive: any summary will do. */
 const SUMMARY = fixture('summary-stack-a')
@@ -87,6 +87,37 @@ test.describe('the drives page', () => {
     await expect(first).toContainText('Recording')
   })
 
+  test('a live drive that is no longer shared leaves the list too, and older drives still follow', async ({ page, api }) => {
+    api.drives['stack-rec'] = { owner: { id: 2, name: 'Other Driver', email: null } }
+    const [live, over] = fixture<Record<string, unknown>[]>('sessions')
+    const all = [
+      { ...live, owner: { id: 2, name: 'Other Driver', email: null } },
+      ...Array.from({ length: 40 }, (_, i) => ({ ...over, source_session: `d${i + 1}` })),
+    ]
+    let shared = true
+    await page.route('**/api/app/sessions?*', (r) => {
+      const q = new URL(r.request().url()).searchParams
+      const rows = shared ? all : all.slice(1)
+      if (q.get('recording') === 'true') return r.fulfill({ json: shared ? [all[0]] : [] })
+      const from = Number(q.get('offset'))
+      return r.fulfill({ json: rows.slice(from, from + Number(q.get('limit'))) })
+    })
+    await page.clock.install()
+    await page.goto('/')
+    const rows = page.locator('table.drives tbody tr')
+    await expect(rows).toHaveCount(30)
+    await expect(rows.first()).toContainText('Recording')
+    shared = false
+    await page.clock.runFor(21_000)
+    await expect(strip(page)).toHaveCount(0)
+    await expect(rows.first()).not.toContainText('Recording')
+    await expect(rows).toHaveCount(30)
+    await page.getByRole('button', { name: /more|older/i }).click()
+    await expect(rows).toHaveCount(40)  // every older one, none of them skipped or twice
+    const links = await rows.locator('a').evaluateAll((as) => as.map((a) => a.getAttribute('href')))
+    expect(new Set(links).size).toBe(40)
+  })
+
   test('keeps working when asking what is live fails', async ({ page }) => {
     await page.route('**/api/app/sessions?*recording=true*', (r) => r.fulfill({ status: 500, body: 'boom' }))
     await page.goto('/')
@@ -169,6 +200,61 @@ test.describe('watching a drive', () => {
     expect(api.writes[0].body).toMatchObject({ source_session: 'stack-rec', include_live: true })
   })
 
+  const access = (over: Partial<MockShare>): MockShare => ({ ...fixture<{ by_me: MockShare[] }>('shares').by_me[0], id: 50, ...over })
+
+  test('gives live view to someone who has the drive without it', async ({ page, live, api }) => {
+    api.shares.by_me = [access({ source_session: 'stack-rec', ends_at: '2099-01-01T00:00:00Z', waiting: true })]
+    await watch(page, live)
+    await page.getByRole('button', { name: 'Share live view' }).click()
+    const dialog = page.getByRole('dialog')
+    await page.getByRole('combobox', { name: 'People' }).fill('oth')
+    await expect(page.getByRole('listbox', { name: 'People' })).toContainText('Has access without live view: turn it on below')
+    await dialog.getByRole('button', { name: 'Turn on live view' }).click()
+    await expect(page.getByText('Other Driver can watch live now')).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Turn on live view' })).toHaveCount(0)
+    await expect(dialog.locator('.access .pill')).toHaveText('Live')
+    // only live view changes: it still ends when it did
+    expect(api.writes).toEqual([{ method: 'PUT', path: '/shares/50', body: { include_live: true, ends_at: '2099-01-01T00:00:00Z' } }])
+  })
+
+  test('says so when live view can\'t be turned on', async ({ page, live, api }) => {
+    api.shares.by_me = [access({ source_session: 'stack-rec' })]
+    await page.route('**/api/app/shares/50', (r) => r.fulfill({ status: 503, json: { detail: 'try later' } }))
+    await watch(page, live)
+    await page.getByRole('button', { name: 'Share live view' }).click()
+    const button = page.getByRole('dialog').getByRole('button', { name: 'Turn on live view' })
+    await button.click()
+    await expect(page.getByRole('alert')).toContainText("Couldn't turn on live view for Other Driver")
+    await expect(button).toBeEnabled()
+  })
+
+  test('shares a drive live with someone who sees the car only once a drive is over', async ({ page, live, api }) => {
+    api.shares.by_me = [access({ kind: 'car', source_session: null })]
+    await watch(page, live)
+    await page.getByRole('button', { name: 'Share live view' }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toContainText('Sees every drive of Test car once it is over')
+    await page.getByRole('combobox', { name: 'People' }).fill('oth')
+    await page.getByRole('listbox', { name: 'People' }).getByRole('option').click()
+    await dialog.getByRole('button', { name: 'Share', exact: true }).click()
+    await expect.poll(() => api.writes.length).toBe(1)
+    expect(api.writes[0].body).toMatchObject({ source_session: 'stack-rec', include_live: true })
+  })
+
+  test('the strips fit the page when their first values come late', async ({ page, live }) => {
+    const at = ['speed_kph', 'throttle_pct'].map((c) => live.start.columns.indexOf(c))
+    live.start.rows = live.start.rows.map((r) => r.map((v, i) => (at.includes(i) ? null : v)))
+    await page.setViewportSize({ width: 390, height: 844 })
+    await watch(page, live)
+    await expect(car(page)).toBeVisible()
+    await expect(page.getByTestId('last-minutes')).toHaveCount(0)
+    live.update({ rows: [live.row(1, { speed_kph: 50 }), live.row(2, { speed_kph: 51 })] })
+    const plot = page.locator('[data-strip="speed"] svg')
+    await expect(plot).toBeVisible()
+    // drawn at the size it has on screen, not shrunk to it
+    await expect.poll(async () => Number(await plot.getAttribute('width'))).toBeLessThan(390)
+  })
+
   test('reads both strips at the pointer', async ({ page }) => {
     await page.goto(PAGE)
     const strips = page.getByTestId('last-minutes')
@@ -198,6 +284,7 @@ test.describe('when the data stops', () => {
     // the page counts on between messages
     await expect(banner).toContainText(/No new data for 2\ds\./, { timeout: 8_000 })
     await expect(link(page)).toContainText('Phone to serverNothing for 2')
+    await expect(page.getByText('As last seen, not as it is now')).toBeVisible()
     live.update({ rows: [live.row(1), live.row(2), live.row(3)] })
     await expect(banner).toHaveCount(0)
     await expect(link(page)).toContainText('Phone to serverSending')
@@ -261,8 +348,14 @@ test.describe('what the viewer can\'t see', () => {
     await expect(car(page)).toHaveCount(0)
     await expect(page.getByText("The car is out of sight: it's somewhere Other Driver keeps private, or has no GPS fix.")).toBeVisible()
     await expect(page.getByTestId('route-map')).toBeVisible()
+    // what it did when it was last seen isn't what it does now
+    const note = page.getByText('As last seen, not as it is now')
+    await expect(note).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Last 2 minutes seen' })).toBeVisible()
     live.update({ rows: [live.row(1)] })
     await expect(car(page)).toBeVisible()
+    await expect(note).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: 'Last 2 minutes', exact: true })).toBeVisible()
   })
 
   test('a drive that hasn\'t left a private place shows nothing yet', async ({ page, live }) => {
@@ -311,6 +404,27 @@ test.describe('the end', () => {
     await expect(page.getByTestId('summary-card')).toContainText('mi', { timeout: 13_000 })
     await expect(page.getByText(/The drive ended at/)).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Delete drive' })).toBeEnabled()
+  })
+
+  test('of a drive the server hears of late still brings the summary, past a failed try', async ({ page, live, api }) => {
+    await page.clock.install()
+    await watch(page, live)
+    await expect(car(page)).toBeVisible()
+    // the phone had no signal: the drive ended 20 minutes ago, and the server has only just been told
+    const ended = await page.evaluate(() => new Date(Date.now() - 20 * 60_000).toISOString())
+    api.drives['stack-rec'] = { state: 'complete', ended_at: ended, last_heard_at: ended }
+    live.end('over')
+    await expect(page.getByText(/The drive ended at/)).toBeVisible()
+    let tries = 0
+    await page.route('**/api/app/sessions/stack-rec/summary', (r) => {
+      tries++
+      return tries === 1 ? r.fulfill({ status: 502, body: 'restarting' }) : r.fulfill({ json: SUMMARY })
+    })
+    await page.clock.runFor(10_500)
+    await expect.poll(() => tries).toBe(1)
+    await expect(page.getByText(/The drive ended at/)).toBeVisible()
+    await page.clock.runFor(10_500)
+    await expect(page.getByTestId('summary-card')).toContainText('mi')
   })
 
   test('of the sharing takes the drive off the page', async ({ page, live, api }) => {

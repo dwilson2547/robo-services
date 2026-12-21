@@ -55,6 +55,14 @@ OVERLAP = timedelta(seconds=10)
 # up on a second's missing part after 10 s (VEHICLE_STATE_GRACE_S)
 SETTLE_S = 12.0
 SETTLE_MAX_S = 60.0  # ... or this long after its end was seen, with rows still coming
+# A Timescale that doesn't answer holds one worker thread this long, not for ever: the stream then
+# stops, and the page connects again. The connection's own limits, for when nothing answers at all
+QUERY_MAX_S = 10.0
+CONNECTION = {"connect_timeout": 5, "keepalives_idle": 5, "keepalives_interval": 2, "keepalives_count": 3,
+              "tcp_user_timeout": 10_000}
+# Through an owner's zones, seconds without a fix are left out. A fix often skips one, so the car is
+# out of sight only once it has had none for this long (as the page's FRESH_S)
+NO_FIX_S = 5.0
 # Working a drive out rests this many times as long as it took: a very long drive then updates
 # every second or two instead of keeping the registry busy
 REST = 4
@@ -87,7 +95,9 @@ class Feed:
         self._look = Look([], [])
 
     def look(self, road_scale: float) -> Look:
-        with self._lock:
+        if not self._lock.acquire(timeout=QUERY_MAX_S):
+            raise TimeoutError("another look at this drive is taking too long")
+        try:
             if road_scale != self._road_scale:
                 self._road_scale, self._stale = road_scale, bool(self._rows)
             now = time.monotonic()
@@ -101,13 +111,17 @@ class Feed:
                 self._worked_at = time.monotonic()
                 self._cost_s = self._worked_at - started
             return self._look
+        finally:
+            self._lock.release()
 
     def _read(self) -> None:
         since = None if self._written is None else self._written - OVERLAP
         try:
             if self._conn is None:
-                self._conn = psycopg2.connect(settings.timescale_database_url)
+                self._conn = psycopg2.connect(settings.timescale_database_url, **CONNECTION)
                 self._conn.set_session(readonly=True, autocommit=True)
+                with self._conn.cursor() as cur:
+                    cur.execute("SELECT set_config('statement_timeout', %s, false)", (str(int(QUERY_MAX_S * 1000)),))
             rows = fetch_rows(self._conn, self.source_session, self.device_id, _SOURCE, since)
         except psycopg2.Error:
             self.close()
@@ -252,7 +266,7 @@ class View:
             if first or hits != self._hits:
                 body["hits"] = hits
             self._look, self._sent, self._hits = look, now, hits
-        said = {"withheld": bool(look.rows) and look.rows[-1][_S] not in self._sent,
+        said = {"withheld": self._withheld(look),
                 "watching": watching(*self.key) if self.mine else []}
         recent = time.monotonic() - self._said_at < HEARTBEAT_S
         if not first and not rows and not gone and "hits" not in body and said == self._said and recent:
@@ -261,6 +275,14 @@ class View:
         behind = None if look.newest is None else _ago(look.newest + timedelta(seconds=ROW_S))
         return _event("start" if first else "update",
                       {**body, "rows": rows, "gone": gone, "behind_s": behind, "quiet_s": _ago(look.written), **said})
+
+    def _withheld(self, look: Look) -> bool:
+        """Whether the car is out of this person's sight now: where it last had a fix is in a
+        zone, or it has had none for a while."""
+        if not self._zones or not look.rows:
+            return False
+        last_fix = next((r[_S] for r in reversed(look.rows) if r[_LAT] is not None and r[_LON] is not None), None)
+        return last_fix not in self._sent or look.rows[-1][_S] - last_fix > NO_FIX_S
 
     def _visible(self, look: Look) -> tuple[list[list], list[dict[str, Any]]]:
         """The drive as this person may see it. Through zones, what has no GPS position is left

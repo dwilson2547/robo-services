@@ -8,8 +8,8 @@ type State<T> = { status: 'loading' } | { status: 'error'; error: ApiError } | {
 export type Resource<T> = State<T> & {
   /** Load it again from the start, showing that it loads. */
   reload: () => void
-  /** Load it again in place: what is on screen stays until the answer comes, and stays when the
-   *  call fails, unless the answer is that the thing is gone (404). */
+  /** Load it again in place: what is on screen (the data, or why there is none) stays until the
+   *  answer comes, and stays when the call fails, unless the answer is that the thing is gone (404). */
   refresh: () => void
 }
 
@@ -30,7 +30,7 @@ export function useResource<T>(load: () => Promise<T>, deps: unknown[]): Resourc
       (e: unknown) => {
         if (mine !== latest.current || e instanceof SignedOut) return
         const error = e instanceof ApiError ? e : new ApiError(0, String(e))
-        setState((s) => (inPlace && s.status === 'ready' && error.status !== 404 ? s : { status: 'error', error }))
+        setState((s) => (inPlace && s.status !== 'loading' && error.status !== 404 ? s : { status: 'error', error }))
       },
     )
   }, [])

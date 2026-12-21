@@ -258,7 +258,7 @@ def test_the_car_disappears_in_the_owners_zone_and_comes_back_on_the_other_side(
         assert [h["s"] for h in own.hits] == [25.5] and seen.hits == []
 
 
-def test_through_zones_a_second_without_a_fix_is_withheld_and_so_is_a_hit_in_it():
+def test_through_zones_seconds_without_a_fix_are_left_out_and_the_car_with_them_once_they_last():
     _, friend_id, _ = shared_live()
     start = t0()
     write(start, range(40))
@@ -270,7 +270,17 @@ def test_through_zones_a_second_without_a_fix_is_withheld_and_so_is_a_hit_in_it(
         # a zone the owner adds while someone watches, far from this route
         client.post("/api/app/zones", json={**ZONE, "lat": 50.0}, headers=OWNER)
         seen.step()
-        assert 40.0 not in seen.rows and seen.said["withheld"] and len(seen.rows) == 40 and seen.hits == []
+        assert 40.0 not in seen.rows and len(seen.rows) == 40 and seen.hits == []
+        assert not seen.said["withheld"]  # a fix that skips a second doesn't take the car off the map
+        write(start, range(41, 45), lat=None, lon=None)
+        seen.step()
+        assert not seen.said["withheld"]
+        write(start, [45], lat=None, lon=None)
+        seen.step()
+        assert seen.said["withheld"]
+        write(start, [46])
+        seen.step()
+        assert not seen.said["withheld"] and 46.0 in seen.rows
         # and one over the start of it
         client.post("/api/app/zones", json={**ZONE, "lat": 9.996}, headers=OWNER)
         seen.step()
@@ -511,6 +521,35 @@ def test_a_stream_whose_database_goes_away_stops_and_the_next_one_works(server, 
     with requests.get(f"{server}/sessions/101/live", headers=OWNER, stream=True, timeout=10) as r:
         assert next(events_of(r))[0] == "start"
     until_true(lambda: not live._feeds)
+
+
+def test_a_query_that_hangs_ends_the_stream_instead_of_holding_a_thread(monkeypatch):
+    owner_id, = sign_in("sub-owner")
+    recording("101")
+    write(t0(), range(3))
+    monkeypatch.setattr(live, "QUERY_MAX_S", 0.3)
+    with engine.connect() as other, Page(owner_id) as page:
+        other.execute(text("LOCK TABLE telemetry.vehicle_state IN ACCESS EXCLUSIVE MODE"))
+        started = time.monotonic()
+        with pytest.raises(psycopg2.errors.QueryCanceled):
+            page.step()
+        assert time.monotonic() - started < 3
+        other.rollback()
+        page.step()  # the next look works
+        assert len(page.rows) == 3
+
+
+def test_a_viewer_does_not_wait_for_ever_behind_another_ones_look(monkeypatch):
+    owner_id, = sign_in("sub-owner")
+    recording("101")
+    write(t0(), range(3))
+    monkeypatch.setattr(live, "QUERY_MAX_S", 0.2)
+    with Page(owner_id) as stuck, Page(owner_id) as page:
+        stuck.step()
+        with stuck.view._feed._lock, pytest.raises(TimeoutError):
+            page.step()
+        page.step()
+        assert len(page.rows) == 3
 
 
 def test_a_sign_in_that_runs_out_ends_the_stream(server):
