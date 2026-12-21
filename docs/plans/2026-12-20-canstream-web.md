@@ -132,6 +132,9 @@ Built 2026-12-20, as above, with these choices:
   user's phones.
 - On a phone's width the tables (Drives, Sharing, Settings) turn into cards.
 - Tested: registry tests (32), unit, mocked browser tests, and the real stack with two people signed in.
+- Deployed 2026-12-20 (`20261220-share-v1`, site and registry). Checked in prod with a second account that has
+  nothing shared with it: it signs in, sees only its own empty pages, and every drive of someone else is "not
+  found". Not yet checked in prod: a real drive shared with it.
 
 ### 4. Live
 
