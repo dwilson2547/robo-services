@@ -3,9 +3,10 @@ import { Link, NavLink, useBlocker, useNavigate, useParams } from 'react-router-
 
 import {
   ApiError, type DbcChoice, type Share, type Vehicle, type VehicleIn, createVehicle, deleteRoadScale, deleteVehicle,
-  listDbcs, listRoadScales, listSessions, listShares, listVehicles, setRoadScale, updateVehicle,
+  listDbcs, listRoadScales, listSessions, listVehicles, setRoadScale, updateVehicle,
 } from '../api/client'
 import { type Resource, useResource } from '../api/useResource'
+import { useShares } from '../api/useShares'
 import { SignedOut } from '../auth/session'
 import { Combobox, type Option } from '../components/Combobox'
 import { ConfirmDialog } from '../components/ConfirmDialog'
@@ -552,22 +553,10 @@ function RoadScales({ car, onScales }: { car: Vehicle; onScales: (carId: number,
 
 /** Who sees every drive of the car (past and new), with Remove; Share opens the Share dialog for the car. */
 function CarSharing({ car }: { car: Vehicle }) {
-  const shares = useResource(listShares, [])
-  const [fresh, setFresh] = useState<Share[] | null>(null)
+  const { data, error, reload, refresh, refreshError } = useShares()
   const [sharing, setSharing] = useState(false)
   const [removing, setRemoving] = useState<Share | null>(null)
-  const [refreshError, setRefreshError] = useState<string | null>(null)
-  const all = fresh ?? (shares.status === 'ready' ? shares.data.by_me : null)
-  const mine = all?.filter((s) => s.kind === 'car' && s.vehicle_id === car.id) ?? null
-  const refresh = useCallback(() => {
-    listShares().then(
-      (x) => {
-        setFresh(x.by_me)
-        setRefreshError(null)
-      },
-      (e: unknown) => !(e instanceof SignedOut) && setRefreshError(e instanceof ApiError ? e.message : String(e)),
-    )
-  }, [])
+  const mine = data?.by_me.filter((s) => s.kind === 'car' && s.vehicle_id === car.id)
 
   return (
     <section className="road-scales" aria-labelledby="car-sharing-title">
@@ -576,10 +565,8 @@ function CarSharing({ car }: { car: Vehicle }) {
         <button className="btn small" onClick={() => setSharing(true)}>Share</button>
       </div>
       <p className="muted">People who see every drive of {car.name}, past and new. <Link to="/sharing">Everything you share</Link></p>
-      {shares.status === 'loading' && !fresh && <Loading what="who it's shared with" />}
-      {shares.status === 'error' && !fresh && (
-        <ErrorState title="Couldn't load who it's shared with" message={shares.error.message} onRetry={shares.reload} />
-      )}
+      {!data && !error && <Loading what="who it's shared with" />}
+      {error && <ErrorState title="Can't load who it's shared with" message={error.message} onRetry={reload} />}
       {refreshError && <div className="field-error" role="alert">Couldn't refresh the list: {refreshError}</div>}
       {mine && mine.length === 0 && <p>Not shared with anyone.</p>}
       {mine && mine.length > 0 && (

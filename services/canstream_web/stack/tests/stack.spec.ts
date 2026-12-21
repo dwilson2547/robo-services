@@ -2,7 +2,7 @@
 // the fake sign-in server: it signs in without a login screen, refreshes with rotation, and
 // takes test controls (/control/*). Access lasts 40 s there (docker-compose.yml), so a sign-in
 // really does run out within a test. The tests change the stack and run in order.
-import { type APIRequestContext, type Page, expect, test } from '@playwright/test'
+import { type APIRequestContext, type Browser, type Page, expect, test } from '@playwright/test'
 
 import { blankTiles } from '../../e2e/support'
 
@@ -27,10 +27,10 @@ test.beforeEach(async ({ page, request }) => {
   await asUser(request, 'driver')
 })
 
-test('signs in through the provider and lists only the user\'s own drives', async ({ page, request }) => {
+test('signs in through the provider and lists the user\'s drives and the ones shared with them', async ({ page, request }) => {
   const before = await counts(request)
   await page.goto('/')
-  await expect(rows(page)).toHaveCount(3)
+  await expect(rows(page)).toHaveCount(4)
   await expect(page.getByRole('button', { name: 'Test Driver' })).toBeVisible()
   expect((await counts(request)).code).toBe(before.code + 1)
   await page.goto('/drives/stack-other')
@@ -51,7 +51,7 @@ test('the drive page shows what drive-summary made of the seeded drive', async (
 
 test('a sign-in about to run out is refreshed without the user noticing', async ({ page, request }) => {
   await page.goto('/')
-  await expect(rows(page)).toHaveCount(3)
+  await expect(rows(page)).toHaveCount(4)
   const before = await counts(request)
   await tokenEndsIn(page, 5_000)
   await rows(page).nth(1).click()
@@ -64,7 +64,7 @@ test('a sign-in about to run out is refreshed without the user noticing', async 
 
 test('an access token the registry refuses as expired is refreshed and the call retried', async ({ page, request }) => {
   await page.goto('/')
-  await expect(rows(page)).toHaveCount(3)
+  await expect(rows(page)).toHaveCount(4)
   // the browser believes its token is good for an hour; the server's 40 s run out
   await tokenEndsIn(page, 3_600_000)
   await page.waitForTimeout(42_000)
@@ -86,7 +86,7 @@ test('an ended sign-in goes back through sign-in to the page the user was on', a
   await tokenEndsIn(page, 0)
   const before = await counts(request)
   await page.getByRole('link', { name: 'Drives' }).first().click()
-  await expect(rows(page)).toHaveCount(3)
+  await expect(rows(page)).toHaveCount(4)
   const after = await counts(request)
   expect(after.refreshRejected).toBe(before.refreshRejected + 1)
   expect(after.authorize).toBe(before.authorize + 1)
@@ -95,7 +95,7 @@ test('an ended sign-in goes back through sign-in to the page the user was on', a
 
 test('a sign-in that ends within a minute of starting stops at a prompt', async ({ page, request }) => {
   await page.goto('/')
-  await expect(rows(page)).toHaveCount(3)
+  await expect(rows(page)).toHaveCount(4)
   await request.post(`${OIDC}/control/revoke-all`)
   await tokenEndsIn(page, 0)
   await rows(page).nth(1).click()
@@ -107,7 +107,7 @@ test('a sign-in that ends within a minute of starting stops at a prompt', async 
 
 test('signing out revokes the sign-in at the provider', async ({ page, request }) => {
   await page.goto('/')
-  await expect(rows(page)).toHaveCount(3)
+  await expect(rows(page)).toHaveCount(4)
   const before = await counts(request)
   const errors: string[] = []
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
@@ -118,15 +118,17 @@ test('signing out revokes the sign-in at the provider', async ({ page, request }
   // the provider's revoke sends no CORS headers: the call must not log a CORS error
   expect(errors).toEqual([])
   await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(rows(page)).toHaveCount(3)
+  await expect(rows(page)).toHaveCount(4)
 })
 
-test('another user sees only their own drive', async ({ page, request }) => {
+test('another user sees their own drives and the one shared with them, nothing else', async ({ page, request }) => {
   await asUser(request, 'other')
   await page.goto('/')
   await expect(page.getByRole('button', { name: 'Other Driver' })).toBeVisible()
-  await expect(rows(page)).toHaveCount(1)
-  await page.goto('/drives/stack-a')
+  // stack-other and stack-shared are theirs; stack-a is the driver's, shared with them
+  // newest first; the second column is the driver
+  await expect(rows(page).locator('td:nth-child(2)')).toHaveText(['You', 'Test Driver', 'You'])
+  await page.goto('/drives/stack-empty')
   await expect(page.getByText('Drive not found')).toBeVisible()
 })
 
@@ -135,7 +137,7 @@ test('deleting a drive removes it from the registry', async ({ page }) => {
   await page.getByRole('button', { name: 'Delete drive' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete drive' }).click()
   await expect(page.getByText('Deleted the drive of')).toBeVisible()
-  await expect(rows(page)).toHaveCount(2)
+  await expect(rows(page)).toHaveCount(3)
   await page.goto('/drives/stack-empty')
   await expect(page.getByText('Drive not found')).toBeVisible()
 })
@@ -212,4 +214,147 @@ test('revoking a phone\'s upload key on the site removes it from the registry', 
   await expect(phones.first()).toContainText('None')
   await page.reload()
   await expect(phones.first()).toContainText('None')
+})
+
+// plan step 3: sharing between two people, each in their own browser
+
+/** A second browser signed in as the other user; the next sign-in is the driver's again. */
+async function otherBrowser(browser: Browser, request: APIRequestContext): Promise<Page> {
+  await asUser(request, 'other')
+  const page = await (await browser.newContext()).newPage()
+  await blankTiles(page)
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: 'Other Driver' })).toBeVisible()
+  await asUser(request, 'driver')
+  return page
+}
+
+/** Open a drive and return the route the registry sent for it: [seconds, lat, lon] per point. */
+async function routeOf(page: Page, id: string): Promise<[number, number, number][]> {
+  const answer = page.waitForResponse((r) => r.url().endsWith(`/sessions/${id}/track`) && r.status() === 200)
+  await page.goto(`/drives/${id}`)
+  const { columns, rows: points } = await (await answer).json() as { columns: string[]; rows: number[][] }
+  const [s, lat, lon] = ['s', 'lat', 'lon'].map((c) => columns.indexOf(c))
+  return points.map((p) => [p[s], p[lat], p[lon]])
+}
+
+/** Metres between two nearby points: good to centimetres over the few hundred metres checked here. */
+function metres([lat1, lon1]: [number, number], [lat2, lon2]: [number, number]): number {
+  const perDeg = 111_195
+  return Math.hypot((lat2 - lat1) * perDeg, (lon2 - lon1) * perDeg * Math.cos((lat1 * Math.PI) / 180))
+}
+
+// the seed's privacy zones (stack/seed/seed.py), each round its owner's start
+const HOME = { at: [10, 20] as [number, number], reach: 200 }
+const OTHER_HOME = { at: [10.02, 20.02] as [number, number], reach: 150 }
+
+test('a drive someone shares is read without the places they keep private, and can\'t be changed', async ({ page, browser, request }) => {
+  const other = await otherBrowser(browser, request)
+  const whole = await routeOf(other, 'stack-shared')
+  const seen = await routeOf(page, 'stack-shared')
+  await expect(page.getByText('Shared by Other Driver')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Delete drive' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Share', exact: true })).toHaveCount(0)
+  // the owner sees it from the start; the viewer from where it leaves the zone, and then all of it
+  expect(metres([whole[0][1], whole[0][2]], OTHER_HOME.at)).toBeLessThan(5)
+  expect(seen.length).toBeLessThan(whole.length)
+  for (const [, lat, lon] of seen) expect(metres([lat, lon], OTHER_HOME.at)).toBeGreaterThan(OTHER_HOME.reach)
+  expect(seen).toEqual(whole.slice(whole.length - seen.length))
+  await other.context().close()
+})
+
+test('stopping and starting to share takes effect at once for the other person', async ({ page, browser, request }) => {
+  const other = await otherBrowser(browser, request)
+  await routeOf(other, 'stack-a')
+  await expect(other.getByText('Shared by Test Driver')).toBeVisible()
+
+  await page.goto('/drives/stack-a')
+  await page.getByRole('button', { name: 'Share', exact: true }).click()
+  const access = page.getByRole('region', { name: 'Who has access' })
+  await access.getByRole('button', { name: 'Remove' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click()
+  await expect(access.getByRole('listitem')).toHaveCount(1)
+  await other.reload()
+  await expect(other.getByText('Drive not found')).toBeVisible()
+  await other.goto('/?whose=shared')
+  await expect(other.getByText('Nobody has shared a drive with you yet')).toBeVisible()
+
+  // back, found by name, for a week
+  await page.getByRole('combobox', { name: 'People' }).fill('other dr')
+  await expect(page.getByRole('listbox', { name: 'People' }).getByRole('option')).toHaveText([/Other Driver\s*other@example\.com/])
+  await page.keyboard.press('Enter')
+  await page.getByRole('combobox', { name: 'Ends' }).selectOption('7d')
+  await page.getByRole('dialog').getByRole('button', { name: 'Share', exact: true }).click()
+  await expect(page.locator('.toast')).toContainText('Shared with Other Driver')
+  await expect(access).toContainText('Other Driver')
+  const seen = await routeOf(other, 'stack-a')
+  for (const [, lat, lon] of seen) expect(metres([lat, lon], HOME.at)).toBeGreaterThan(HOME.reach)
+  await other.context().close()
+})
+
+test('a car shared from its page brings the other person its drives', async ({ page, browser, request }) => {
+  const other = await otherBrowser(browser, request)
+  await other.goto('/?whose=shared')
+  await expect(rows(other)).toHaveCount(1)
+  await page.goto('/cars/1')
+  const sharing = page.getByRole('region', { name: 'Sharing', exact: true })
+  await sharing.getByRole('button', { name: 'Share' }).click()
+  await page.getByRole('combobox', { name: 'People' }).fill('other@')
+  await expect(page.getByRole('listbox', { name: 'People' }).getByRole('option')).toHaveCount(1)
+  await page.keyboard.press('Enter')
+  await page.getByRole('dialog').getByRole('button', { name: 'Share', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Who has access' })).toContainText('Other Driver')
+  await other.reload()
+  // the car's two drives: the one already shared and the one recording
+  await expect(rows(other)).toHaveCount(2)
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
+  await sharing.getByRole('button', { name: 'Remove' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click()
+  await expect(sharing).toContainText('Not shared with anyone.')
+  await other.reload()
+  await expect(rows(other)).toHaveCount(1)
+  await other.context().close()
+})
+
+test('a zone added or deleted changes what the other person sees of past drives', async ({ page, browser, request }) => {
+  const other = await otherBrowser(browser, request)
+  const own = await routeOf(page, 'stack-a')
+  const before = await routeOf(other, 'stack-a')
+  expect(before.length).toBeLessThan(own.length)
+
+  await page.goto('/sharing')
+  const zones = page.getByRole('region', { name: 'Privacy zones' })
+  await expect(zones.getByRole('listitem')).toHaveText([/Home/])
+  await zones.getByRole('button', { name: 'Delete' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete zone' }).click()
+  await expect(zones).toContainText('No privacy zones')
+  expect(await routeOf(other, 'stack-a')).toEqual(own)
+
+  // the first zone starts where the latest drive began: the same place
+  await zones.getByRole('button', { name: 'Add a zone' }).click()
+  await expect(zones.getByRole('textbox', { name: 'Name' })).toHaveValue('Home')
+  await zones.getByRole('slider').fill('200')
+  await zones.getByRole('button', { name: 'Save zone' }).click()
+  await expect(zones.getByRole('listitem')).toHaveText([/Home/])
+  const after = await routeOf(other, 'stack-a')
+  for (const [, lat, lon] of after) expect(metres([lat, lon], HOME.at)).toBeGreaterThan(HOME.reach - 10)
+  expect(after.length).toBeLessThan(own.length)
+  // the owner still sees all of it
+  expect(await routeOf(page, 'stack-a')).toEqual(own)
+  await other.context().close()
+})
+
+test('hiding a share takes it out of the drives list until it\'s shown again', async ({ page }) => {
+  await page.goto('/sharing')
+  const theirs = page.getByRole('region', { name: 'Shared with you' })
+  await theirs.getByRole('button', { name: 'Hide from my list' }).click()
+  await expect(theirs).toContainText('Everything shared with you is hidden')
+  await page.goto('/?whose=shared')
+  await expect(page.getByText('Nobody has shared a drive with you yet')).toBeVisible()
+  await page.goto('/sharing')
+  await theirs.getByRole('checkbox', { name: 'Show 1 hidden' }).check()
+  await theirs.getByRole('button', { name: 'Show again' }).click()
+  await expect(theirs.getByRole('button', { name: 'Hide from my list' })).toBeVisible()
+  await page.goto('/?whose=shared')
+  await expect(rows(page)).toHaveCount(1)
 })

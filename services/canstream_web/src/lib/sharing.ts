@@ -15,10 +15,16 @@ export function theirCar(owner: Person, carName: string): string {
   return `${owner.name}'s ${carName}`
 }
 
+/** "drive of Tue, Dec 1, 2026, 6:00 PM", or "drive s1" for one whose start never arrived. */
+export function driveOf(startedAt: string | null, id: string): string {
+  return startedAt ? `drive of ${driveTitle(startedAt, id)}` : `drive ${id}`
+}
+
 /** What a share covers: one drive (with its car) or every drive of a car. */
 export function shareWhat(s: Share): string {
   if (s.kind === 'car') return `Every drive of ${s.vehicle_name ?? 'a car'}`
-  const title = `Drive of ${driveTitle(s.started_at, s.source_session ?? '')}`
+  const drive = driveOf(s.started_at, s.source_session ?? '')
+  const title = `D${drive.slice(1)}`
   return s.vehicle_name ? `${title} · ${s.vehicle_name}` : title
 }
 

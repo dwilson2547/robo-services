@@ -3,10 +3,11 @@ import { Link, useLocation } from 'react-router-dom'
 
 import { useViewer } from '../App'
 import {
-  ApiError, type Share, type Zone, type ZoneIn, createZone, deleteZone, getTrack, listSessions, listShares, listZones,
+  ApiError, type Share, type Zone, type ZoneIn, createZone, deleteZone, getTrack, listSessions, listZones,
   setShareHidden, updateShare, updateZone,
 } from '../api/client'
 import { useResource } from '../api/useResource'
+import { useShares } from '../api/useShares'
 import { SignedOut } from '../auth/session'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { Field } from '../components/Field'
@@ -24,37 +25,29 @@ import type { Units } from '../lib/units'
 /** What you share, what others share with you, and the places nobody you share with sees. */
 export function SharingPage() {
   const { units } = useViewer()
-  const shares = useResource(listShares, [])
+  const { data, error, reload, refresh, refreshError } = useShares()
   const [toast, setToast] = useState<string | null>(null)
   const closeToast = useCallback(() => setToast(null), [])
-  // the lists refresh in place after a change, without going back to "Loading"
-  const [fresh, setFresh] = useState<{ by_me: Share[]; with_me: Share[] } | null>(null)
-  const data = fresh ?? (shares.status === 'ready' ? shares.data : null)
-  const refresh = useCallback(() => {
-    listShares().then(setFresh, (e: unknown) => {
-      if (!(e instanceof SignedOut)) setToast(`Couldn't refresh the lists: ${e instanceof ApiError ? e.message : String(e)}`)
-    })
-  }, [])
 
   useEffect(() => {
     document.title = 'Sharing · CANStream'
   }, [])
 
-  const failed = shares.status === 'error' && !fresh ? shares : null
   return (
     <>
       <div className="page-head"><h1>Sharing</h1></div>
+      {refreshError && <div className="field-error" role="alert">Couldn't refresh the lists: {refreshError}</div>}
       <div className="stack sharing">
         <section className="card" aria-labelledby="by-me">
           <h2 id="by-me">Shared by you</h2>
-          {!data && !failed && <Loading what="what you share" />}
-          {failed && <ErrorState title="Can't load what you share" message={failed.error.message} onRetry={shares.reload} />}
+          {!data && !error && <Loading what="what you share" />}
+          {error && <ErrorState title="Can't load what you share" message={error.message} onRetry={reload} />}
           {data && <SharedByMe shares={data.by_me} onChanged={refresh} onToast={setToast} />}
         </section>
         <section className="card" aria-labelledby="with-me">
           <h2 id="with-me">Shared with you</h2>
-          {!data && !failed && <Loading what="what's shared with you" />}
-          {failed && <ErrorState title="Can't load what's shared with you" message={failed.error.message} onRetry={shares.reload} />}
+          {!data && !error && <Loading what="what's shared with you" />}
+          {error && <ErrorState title="Can't load what's shared with you" message={error.message} onRetry={reload} />}
           {data && <SharedWithMe shares={data.with_me} onChanged={refresh} onToast={setToast} />}
         </section>
         <Zones units={units} onToast={setToast} />
@@ -200,7 +193,8 @@ function SharedWithMe({ shares, onChanged, onToast }: { shares: Share[]; onChang
     setShareHidden(s.id, hide).then(
       () => {
         setBusy(null)
-        onToast(hide ? `Hidden from your lists: ${s.owner.name}'s share still opens from here` : 'Back in your lists')
+        onToast(!hide ? 'Back in your lists'
+          : s.kind === 'drive' ? 'Hidden from your drives. It still opens from here.' : 'Hidden from your drives. Show it again here to see them.')
         onChanged()
       },
       (e: unknown) => {
@@ -235,9 +229,12 @@ function SharedWithMe({ shares, onChanged, onToast }: { shares: Share[]; onChang
               <tr key={s.id} className={s.hidden ? 'ended' : ''}>
                 <td>{s.owner.name}{s.owner.email && <span className="sub">{s.owner.email}</span>}</td>
                 <td>
-                  <Link to={s.kind === 'drive' ? `/drives/${encodeURIComponent(s.source_session ?? '')}` : `/?whose=shared&car=${s.vehicle_id}`}>
-                    {shareWhat(s)}
-                  </Link>
+                  {/* a hidden car's drives are in no list, so there is nothing to link to until it's shown again */}
+                  {s.kind === 'car' && s.hidden ? shareWhat(s) : (
+                    <Link to={s.kind === 'drive' ? `/drives/${encodeURIComponent(s.source_session ?? '')}` : `/?whose=shared&car=${s.vehicle_id}`}>
+                      {shareWhat(s)}
+                    </Link>
+                  )}
                 </td>
                 <td>{s.include_live ? 'Allowed' : 'No'}</td>
                 <td>{dateText(s.created_at)}</td>

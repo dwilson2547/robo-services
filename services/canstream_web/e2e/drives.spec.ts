@@ -9,7 +9,8 @@ test.beforeEach(async ({ page }) => {
 test('lists the drives with their numbers, road and data state', async ({ page }) => {
   await page.goto('/')
   const rows = page.locator('table.drives tbody tr')
-  await expect(rows).toHaveCount(3)
+  // your three, and the one shared with you
+  await expect(rows).toHaveCount(4)
   await expect(rows.nth(0)).toContainText('Recording')
   await expect(rows.nth(1)).toContainText('2.39 mi')
   await expect(rows.nth(1)).toContainText('Complete')
@@ -40,7 +41,7 @@ test('filters by car from a searchable list, and says so when a car has none', a
   await expect(page.getByText('No drives in Second car')).toBeVisible()
   expect(asked.some((u) => u.includes('vehicle_id=2'))).toBe(true)
   await page.getByRole('button', { name: 'Show all cars' }).click()
-  await expect(page.locator('table.drives tbody tr')).toHaveCount(3)
+  await expect(page.locator('table.drives tbody tr')).toHaveCount(4)
 })
 
 test('loads older drives a page at a time', async ({ page }) => {
@@ -67,7 +68,7 @@ test('a list that fails to load says why and tries again', async ({ page }) => {
   await expect(page.getByRole('alert')).toContainText('database unavailable')
   fail = false
   await page.getByRole('button', { name: 'Try again' }).click()
-  await expect(page.locator('table.drives tbody tr')).toHaveCount(3)
+  await expect(page.locator('table.drives tbody tr')).toHaveCount(4)
 })
 
 test('an unreachable server is named as such, not as a sign-out', async ({ page }) => {

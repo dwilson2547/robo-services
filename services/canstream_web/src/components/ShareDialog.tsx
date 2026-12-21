@@ -2,18 +2,19 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import {
-  ApiError, type Person, type Share, createShares, findPeople, listShares, listZones, removeShare,
+  ApiError, type Person, type Share, createShares, findPeople, listZones, removeShare,
 } from '../api/client'
 import { useResource } from '../api/useResource'
+import { useShares } from '../api/useShares'
 import { SignedOut } from '../auth/session'
-import { ENDS_LABELS, type Ends, audience, endsAt, endsText, todayInput } from '../lib/sharing'
+import { ENDS_LABELS, type Ends, audience, driveOf, endsAt, endsText, todayInput } from '../lib/sharing'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Field } from './Field'
 import { ErrorState, Loading } from './States'
 import { Toast } from './Toast'
 
 export type ShareTarget =
-  | { kind: 'drive'; sourceSession: string; title: string; vehicleId: number | null; vehicleName: string | null }
+  | { kind: 'drive'; sourceSession: string; startedAt: string | null; vehicleId: number | null; vehicleName: string | null }
   | { kind: 'car'; vehicleId: number; vehicleName: string }
 
 /** How long to wait after the last key before searching for people. */
@@ -30,7 +31,7 @@ export function ShareDialog({ target, onClose, onChanged }: {
   onChanged: () => void
 }) {
   const id = useId()
-  const shares = useResource(listShares, [])
+  const shares = useShares()
   const zones = useResource(listZones, [])
   const [what, setWhat] = useState<'drive' | 'car'>(target.kind)
   const [picks, setPicks] = useState<Person[]>([])
@@ -45,7 +46,7 @@ export function ShareDialog({ target, onClose, onChanged }: {
   const carId = target.vehicleId
   const carName = target.kind === 'car' ? target.vehicleName : target.vehicleName ?? 'its car'
 
-  const mine = shares.status === 'ready' ? shares.data.by_me : null
+  const mine = shares.data?.by_me ?? null
   // who sees what the dialog shares now: its own shares, and for a drive, its car's shares too
   const access = useMemo(() => {
     if (!mine) return null
@@ -61,11 +62,11 @@ export function ShareDialog({ target, onClose, onChanged }: {
     return null
   }, [access, carName])
 
-  const reloadShares = shares.reload
+  const refreshShares = shares.refresh
   const changed = useCallback(() => {
-    reloadShares()
+    refreshShares()
     onChanged()
-  }, [reloadShares, onChanged])
+  }, [refreshShares, onChanged])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -132,7 +133,7 @@ export function ShareDialog({ target, onClose, onChanged }: {
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && !busy && !removing && onClose()}>
       <div className="dialog wide share-dialog" role="dialog" aria-modal="true" aria-labelledby={`${id}-title`}>
-        <h2 id={`${id}-title`}>Share {target.kind === 'drive' ? `the drive of ${target.title}` : `every drive of ${target.vehicleName}`}</h2>
+        <h2 id={`${id}-title`}>Share {target.kind === 'drive' ? `the ${driveOf(target.startedAt, target.sourceSession)}` : `every drive of ${target.vehicleName}`}</h2>
 
         {target.kind === 'drive' && target.vehicleId !== null && (
           <fieldset className="choice">
@@ -180,8 +181,9 @@ export function ShareDialog({ target, onClose, onChanged }: {
 
         <section className="access" aria-label="Who has access">
           <h3>Who has access</h3>
-          {shares.status === 'loading' && <Loading what="who has access" />}
-          {shares.status === 'error' && <ErrorState title="Can't load who has access" message={shares.error.message} onRetry={shares.reload} />}
+          {!access && !shares.error && <Loading what="who has access" />}
+          {shares.error && <ErrorState title="Can't load who has access" message={shares.error.message} onRetry={shares.reload} />}
+          {shares.refreshError && <div className="field-error" role="alert">Couldn't refresh the list: {shares.refreshError}</div>}
           {access && (
             <ul className="people">
               <li><span><strong>You</strong></span><span className="muted">Owner</span></li>

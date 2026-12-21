@@ -78,13 +78,13 @@ export function DrivesPage() {
     )
   }, [list, car, whose])
 
-  // your cars, then the cars of drives shared with you ("Sam K.'s Miata"); without the shares
-  // (they failed to load) the list is just yours
+  // your cars, then the cars of drives shared with you ("Sam K.'s Miata") that you haven't hidden;
+  // without the shares (they failed to load) the list is just yours
   const carOptions = useMemo<Option<number | null>[]>(() => {
     const theirs = new Map<number, string>()
     if (shares.status === 'ready') {
       for (const s of shares.data.with_me) {
-        if (s.vehicle_id !== null && s.vehicle_name !== null) theirs.set(s.vehicle_id, theirCar(s.owner, s.vehicle_name))
+        if (!s.hidden && s.vehicle_id !== null && s.vehicle_name !== null) theirs.set(s.vehicle_id, theirCar(s.owner, s.vehicle_name))
       }
     }
     return [

@@ -13,7 +13,7 @@ import { ShareDialog } from '../components/ShareDialog'
 import { Empty, ErrorState, Loading } from '../components/States'
 import { Timeline } from '../components/Timeline'
 import { driveTitle, stateLabel } from '../lib/format'
-import { audience } from '../lib/sharing'
+import { audience, driveOf } from '../lib/sharing'
 import { type Moment, type MomentKind, momentColor, momentDetail, momentTitle, moments as momentsOf } from '../lib/moments'
 import { type DriveSummary, RATED_FROM_KPH, lines, parseSummary, roadShares, roadText, tiles } from '../lib/summary'
 import {
@@ -102,7 +102,7 @@ export function DrivePage() {
         {!s.owner && <button className="btn" onClick={() => setSharing(true)}>Share</button>}
       </div>
       {sharing && (
-        <ShareDialog target={{ kind: 'drive', sourceSession: s.source_session, title, vehicleId: s.vehicle_id, vehicleName: s.vehicle_name }}
+        <ShareDialog target={{ kind: 'drive', sourceSession: s.source_session, startedAt: s.started_at, vehicleId: s.vehicle_id, vehicleName: s.vehicle_name }}
           onClose={() => setSharing(false)} onChanged={sharesChanged} />
       )}
       <StateBanner s={s} onRefresh={reloadAll} />
@@ -393,13 +393,13 @@ function DetailsCard({ s, sum, units }: { s: AppSession; sum: DriveSummary | nul
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const recording = s.state === 'open'
-  const title = driveTitle(s.started_at, s.source_session)
+  const drive = driveOf(s.started_at, s.source_session)
 
   const remove = () => {
     setBusy(true)
     setError(null)
     deleteSession(s.source_session).then(
-      () => navigate('/', { state: { toast: `Deleted the drive of ${title}` } }),
+      () => navigate('/', { state: { toast: `Deleted the ${drive}` } }),
       (e: unknown) => {
         setBusy(false)
         if (e instanceof SignedOut) return
@@ -430,7 +430,7 @@ function DetailsCard({ s, sum, units }: { s: AppSession; sum: DriveSummary | nul
       {confirming && (
         <ConfirmDialog title="Delete this drive?" confirmLabel="Delete drive" busy={busy} error={error}
           onConfirm={remove} onCancel={() => { setConfirming(false); setError(null) }}>
-          <p>The drive of <strong>{title}</strong>, its route, summary and snapshots will be deleted. This can't be undone.</p>
+          <p>The <strong>{drive}</strong>, its route, summary and snapshots will be deleted. This can't be undone.</p>
         </ConfirmDialog>
       )}
     </div>
