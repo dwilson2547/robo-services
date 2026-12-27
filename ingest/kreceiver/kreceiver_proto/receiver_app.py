@@ -337,7 +337,11 @@ def _normalize_telemetry_frame(
         len(imu.gyro_y),
         len(imu.gyro_z),
     )
+    # grid points the sender filled from a neighbour are copies, not measurements
+    filled = set(imu.missing)
     for index in range(imu_count):
+        if index in filled:
+            continue
         payload = {
             **base_payload,
             "accel_m_s2": {
