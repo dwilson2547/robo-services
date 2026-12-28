@@ -580,3 +580,18 @@ def test_upload_lag_of_a_frame_sent_before_its_window_ends_is_zero() -> None:
     now = datetime(2026, 10, 26, 7, 33, 20, 700000, tzinfo=UTC)
     upload, done = frame_lags(packets, now)
     assert upload == 0.0 and abs(done - 0.1) < 1e-9
+
+
+def test_filled_imu_points_are_not_published_as_samples() -> None:
+    frame = TelemetryFrame(version=1, device_id="MID-001", base_timestamp_us=1_718_948_400_000_000)
+    frame.imu.count = 3
+    frame.imu.sample_period_us = 20_000
+    for channel in (frame.imu.accel_x, frame.imu.accel_y, frame.imu.accel_z,
+                    frame.imu.gyro_x, frame.imu.gyro_y, frame.imu.gyro_z):
+        channel.extend([1, 2, 3])
+    frame.imu.missing.extend([1])
+
+    packets = normalize_packets(frame.SerializeToString(), ("192.168.0.71", 1883), ReceiverSettings())
+
+    imu = [packet for packet in packets if packet.source_type == "imu"]
+    assert [packet.captured_at for packet in imu] == ["2024-06-21T05:40:00+00:00", "2024-06-21T05:40:00.040000+00:00"]
